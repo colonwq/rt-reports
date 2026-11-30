@@ -185,6 +185,11 @@ def extract_attachment_bytes(response: bytes) -> bytes:
     return content
 
 
+def remove_last_attachment_line(content: bytes) -> bytes:
+    lines = content.splitlines(keepends=True)
+    return b"".join(lines[:-1]) if lines else content
+
+
 def resolve_queue(client: RTClient, queue_arg: str) -> tuple[str, str | None]:
     if queue_arg.isdigit():
         fields = parse_fields(client.get_text("queue/" + quote(queue_arg, safe="")))
@@ -230,7 +235,7 @@ def ticket_attachments(
             response = client.request_bytes(
                 ticket_path + "/attachments/" + quote(attachment_id, safe="") + "/content"
             )
-            raw_content = extract_attachment_bytes(response)
+            raw_content = remove_last_attachment_line(extract_attachment_bytes(response))
             size_bytes = len(raw_content)
             checksum = md5_hex(raw_content)
             if contents is not None:
@@ -402,7 +407,7 @@ def main() -> int:
             root = root.rstrip("/")
             api_base = root if root.lower().endswith(API_SUFFIX.lower()) else root + API_SUFFIX
             notes = {
-                "attachment_md5": "MD5 of the bytes returned by the REST 1.0 attachment /content endpoint; original binary reconstruction can vary by RT encoding.",
+                "attachment_md5": "MD5 of the REST 1.0 attachment /content body after removing its final line; original binary reconstruction can vary by RT encoding.",
                 "update_md5": "MD5 of UTF-8 history Content; aggregate concatenates available contents in transaction ID order with no separators.",
                 "unavailable_content": "A null checksum means content was unavailable or MD5 could not be calculated.",
             }
