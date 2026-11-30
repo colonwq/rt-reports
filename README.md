@@ -159,7 +159,7 @@ Attachments present on only one side are also extracted beside the output file u
 `audit_rt_attachment.py` downloads the attachment ID from both systems using the credentials and endpoint URLs in the auth JSON file:
 
 ```bash
-python3 audit_rt_attachment.py 12345 --auth-file auth.json --output attachment-comparison
+python3 audit_rt_attachment.py 12345 --auth-file example-auth.json --output attachment-comparison
 ```
 
 The files are written as `attachment-comparison/12345/left_content/<filename>` and `attachment-comparison/12345/right_content/<filename>`. If RT does not provide a filename, the script uses `file_001`. The default output directory is `attachment-audit`, and the default auth file is `example-auth.json`.
@@ -167,8 +167,18 @@ The files are written as `attachment-comparison/12345/left_content/<filename>` a
 RT4 REST 1.0 may require the parent ticket ID for its attachment endpoint. If direct attachment-ID lookup fails on that server, retry with:
 
 ```bash
-python3 audit_rt_attachment.py 12345 --rt4-ticket-id 67890 --auth-file auth.json --output attachment-comparison
+python3 audit_rt_attachment.py 12345 --rt4-ticket-id 67890 --auth-file example-auth.json --output attachment-comparison
 ```
+
+### Audit All Ticket Attachments
+
+`audit_rt_ticket_attachments.py` downloads every available attachment for the supplied ticket ID from both systems:
+
+```bash
+python3 audit_rt_ticket_attachments.py 12345 --auth-file example-auth.json --output attachment-comparison
+```
+
+The output is grouped under `attachment-comparison/12345/left_content/` for RT4 and `attachment-comparison/12345/right_content/` for RT5. Each attachment is saved using its RT-provided filename, or `file_001`, `file_002`, and so on when no filename is available. If the ticket IDs differ between systems, pass `--rt4-ticket-id` and/or `--rt5-ticket-id`; the positional ID remains the name of the output directory.
 
 Alongside `comparison.json`, this writes four focused JSON reports: `comparison_missing_tickets.json`, `comparison_ticket_metadata_differences.json`, `comparison_attachment_differences.json`, and `comparison_attachment_content_differences.json`. They cover tickets present in only one input, ticket ID/title/creation-date/attachment-count changes, attachment ID/type/name changes or missing attachments, and attachment size/MD5 changes, respectively. The aggregate comparison JSON also includes these categories and the existing reply/comment message comparison.
 
