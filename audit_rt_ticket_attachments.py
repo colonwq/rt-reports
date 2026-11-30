@@ -41,10 +41,11 @@ def write_ticket_attachments(
             unavailable.append(str(attachment_id) if attachment_id is not None else "unknown ID")
             continue
 
+        attachment_id = str(attachment["id"])
         raw_name = attachment.get("filename", attachment.get("FileName"))
         if not raw_name:
             fallback_number += 1
-        filename = safe_filename(raw_name, fallback_number or 1)
+        filename = safe_filename(raw_name or f"file_{attachment_id}", fallback_number or 1)
         candidate = filename
         duplicate_number = 2
         while candidate.casefold() in used_names:

@@ -118,7 +118,11 @@ def write_missing_attachment_files(
             filename = safe_filename(attachment.get("filename", attachment.get("FileName")))
             if filename is None:
                 fallback_number += 1
-                filename = f"missing-{fallback_number:03d}.txt"
+                filename = (
+                    f"missing-{attachment_id}.txt"
+                    if attachment_id is not None
+                    else f"missing-{fallback_number:03d}.txt"
+                )
             candidate = filename
             duplicate_number = 2
             while candidate.casefold() in used_names:

@@ -16,11 +16,11 @@ import rt_queue_audit_rt44 as rt4
 from rt_auth import load_auth
 
 
-def safe_filename(value: Any) -> str:
+def safe_filename(value: Any, fallback_name: str) -> str:
     name = str(value or "").replace("\\", "/").rsplit("/", 1)[-1]
     name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", name).strip(" .")
     if not name or name in {".", ".."}:
-        return "file_001"
+        name = fallback_name
     if re.match(r"(?i)^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)", name):
         name = "_" + name
     return name
@@ -30,7 +30,7 @@ def fetch_rt5(client: rt5.RTClient, attachment_id: str) -> tuple[str, bytes]:
     response = client.get_json("attachment/" + quote(attachment_id, safe=""))
     if not isinstance(response, dict):
         raise rt5.RTError(f"Unexpected RT5 attachment response for ID {attachment_id}")
-    filename = safe_filename(response.get("Filename", response.get("FileName")))
+    filename = safe_filename(response.get("Filename", response.get("FileName")), f"file_{attachment_id}")
     encoded_content = response.get("Content")
     if not isinstance(encoded_content, str):
         raise rt5.RTError(f"RT5 did not return content for attachment {attachment_id}")
@@ -50,7 +50,7 @@ def fetch_rt4(
     direct_error: rt4.RTError | None = None
     try:
         detail = rt4.parse_fields(client.get_text("attachment/" + encoded_id))
-        filename = safe_filename(detail.get("Filename"))
+        filename = safe_filename(detail.get("Filename"), f"file_{attachment_id}")
         response = client.request_bytes("attachment/" + encoded_id + "/content")
         return filename, rt4.extract_attachment_bytes(response)
     except rt4.RTError as exc:
@@ -60,7 +60,7 @@ def fetch_rt4(
         encoded_ticket_id = quote(ticket_id, safe="")
         attachment_path = f"ticket/{encoded_ticket_id}/attachments/{encoded_id}"
         detail = rt4.parse_fields(client.get_text(attachment_path))
-        filename = safe_filename(detail.get("Filename"))
+        filename = safe_filename(detail.get("Filename"), f"file_{attachment_id}")
         response = client.request_bytes(attachment_path + "/content")
         return filename, rt4.extract_attachment_bytes(response)
 

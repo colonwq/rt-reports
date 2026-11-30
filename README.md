@@ -15,15 +15,15 @@ The repository includes an `example-auth.json` template with placeholder values.
 
 ```json
 {
-	"rt4": {
-		"url": "https://rt44.example.com",
-		"name": "rt4-user-name",
-		"password": "replace-with-rt4-password"
-	},
-	"rt5": {
-		"url": "https://rt5.example.com",
-		"token": "replace-with-rt5-token"
-	}
+  "rt4": {
+    "url": "https://rt44.example.com",
+    "name": "rt4-user-name",
+    "password": "replace-with-rt4-password"
+  },
+  "rt5": {
+    "url": "https://rt5.example.com",
+    "token": "replace-with-rt5-token"
+  }
 }
 ```
 
@@ -152,7 +152,7 @@ python3 audit_rt_ticket.py --auth-file example-auth.json --rt4-ticket-id 12345 -
 
 The verifier prints the comparison JSON to standard output when `--output` is omitted. A ticket that returns HTTP 404 on one side appears as missing in the comparison.
 
-Attachments present on only one side are also extracted beside the output file under `<RT4-ticket-id>/missing_left/` or `<RT4-ticket-id>/missing_right/`. The folder name indicates which side lacks the attachment. Existing attachment filenames are used when available; otherwise files are named `missing-001.txt`, `missing-002.txt`, and so on. The comparison JSON lists extracted paths and any contents that RT did not make available.
+Attachments present on only one side are also extracted beside the output file under `<RT4-ticket-id>/missing_left/` or `<RT4-ticket-id>/missing_right/`. The folder name indicates which side lacks the attachment. Existing attachment filenames are used when available; otherwise files are named `missing-<attachment-id>.txt` (or numbered if the ID is unavailable). The comparison JSON lists extracted paths and any contents that RT did not make available.
 
 ### Audit One Attachment
 
@@ -162,7 +162,7 @@ Attachments present on only one side are also extracted beside the output file u
 python3 audit_rt_attachment.py 12345 --auth-file example-auth.json --output attachment-comparison
 ```
 
-The files are written as `attachment-comparison/12345/left_content/<filename>` and `attachment-comparison/12345/right_content/<filename>`. If RT does not provide a filename, the script uses `file_001`. The default output directory is `attachment-audit`, and the default auth file is `example-auth.json`.
+The files are written as `attachment-comparison/12345/left_content/<filename>` and `attachment-comparison/12345/right_content/<filename>`. If RT does not provide a filename, the script uses `file_<attachment-id>`. The default output directory is `attachment-audit`, and the default auth file is `example-auth.json`.
 
 RT4 REST 1.0 may require the parent ticket ID for its attachment endpoint. If direct attachment-ID lookup fails on that server, retry with:
 
@@ -178,7 +178,7 @@ python3 audit_rt_attachment.py 12345 --rt4-ticket-id 67890 --auth-file example-a
 python3 audit_rt_ticket_attachments.py 12345 --auth-file example-auth.json --output attachment-comparison
 ```
 
-The output is grouped under `attachment-comparison/12345/left_content/` for RT4 and `attachment-comparison/12345/right_content/` for RT5. Each attachment is saved using its RT-provided filename, or `file_001`, `file_002`, and so on when no filename is available. If the ticket IDs differ between systems, pass `--rt4-ticket-id` and/or `--rt5-ticket-id`; the positional ID remains the name of the output directory.
+The output is grouped under `attachment-comparison/12345/left_content/` for RT4 and `attachment-comparison/12345/right_content/` for RT5. Each attachment is saved using its RT-provided filename, or `file_<attachment-id>` when no filename is available. If the ticket IDs differ between systems, pass `--rt4-ticket-id` and/or `--rt5-ticket-id`; the positional ID remains the name of the output directory.
 
 Alongside `comparison.json`, this writes four focused JSON reports: `comparison_missing_tickets.json`, `comparison_ticket_metadata_differences.json`, `comparison_attachment_differences.json`, and `comparison_attachment_content_differences.json`. They cover tickets present in only one input, ticket ID/title/creation-date/attachment-count changes, attachment ID/type/name changes or missing attachments, and attachment size/MD5 changes, respectively. The aggregate comparison JSON also includes these categories and the existing reply/comment message comparison.
 
