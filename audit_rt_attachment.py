@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+"""Download one attachment from RT4 and RT5 for byte-level comparison."""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import re
+import sys
+from pathlib import Path
+from typing import Any
+from urllib.parse import quote
+
+import rt_queue_audit as rt5
+import rt_queue_audit_rt44 as rt4
+from rt_auth import load_auth
+
+
+def safe_filename(value: Any) -> str:
+    name = str(value or "").replace("\\", "/").rsplit("/", 1)[-1]
+    name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", name).strip(" .")
+    if not name or name in {".", ".."}:
+        return "file_001"
+    if re.match(r"(?i)^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)", name):
+        name = "_" + name
+    return name
+
+
+def fetch_rt5(client: rt5.RTClient, attachment_id: str) -> tuple[str, bytes]:
+    response = client.get_json("attachment/" + quote(attachment_id, safe=""))
+    if not isinstance(response, dict):
+        raise rt5.RTError(f"Unexpected RT5 attachment response for ID {attachment_id}")
+    filename = safe_filename(response.get("Filename", response.get("FileName")))
+    encoded_content = response.get("Content")
+    if not isinstance(encoded_content, str):
+        raise rt5.RTError(f"RT5 did not return content for attachment {attachment_id}")
+    try:
+        content = base64.b64decode("".join(encoded_content.split()), validate=True)
+    except (ValueError, TypeError) as exc:
+        raise rt5.RTError(f"RT5 returned invalid base64 for attachment {attachment_id}: {exc}") from None
+    return filename, content
+
+
+def fetch_rt4(
+    client: rt4.RTClient,
+    attachment_id: str,
+    ticket_id: str | None,
+) -> tuple[str, bytes]:
+    encoded_id = quote(attachment_id, safe="")
+    direct_error: rt4.RTError | None = None
+    try:
+        detail = rt4.parse_fields(client.get_text("attachment/" + encoded_id))
+        filename = safe_filename(detail.get("Filename"))
+        response = client.request_bytes("attachment/" + encoded_id + "/content")
+        return filename, rt4.extract_attachment_bytes(response)
+    except rt4.RTError as exc:
+        direct_error = exc
+
+    if ticket_id:
+        encoded_ticket_id = quote(ticket_id, safe="")
+        attachment_path = f"ticket/{encoded_ticket_id}/attachments/{encoded_id}"
+        detail = rt4.parse_fields(client.get_text(attachment_path))
+        filename = safe_filename(detail.get("Filename"))
+        response = client.request_bytes(attachment_path + "/content")
+        return filename, rt4.extract_attachment_bytes(response)
+
+    raise rt4.RTError(
+        f"Could not fetch RT4 attachment {attachment_id} directly ({direct_error}); "
+        "if this RT4 server requires ticket-scoped attachment URLs, retry with --rt4-ticket-id"
+    )
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Download one attachment from RT4 and RT5 into side-by-side content directories."
+    )
+    parser.add_argument("attachment_id", help="attachment ID to retrieve from both RT systems")
+    parser.add_argument(
+        "--auth-file",
+        type=Path,
+        default=Path("example-auth.json"),
+        help="JSON credentials file (default: example-auth.json)",
+    )
+    parser.add_argument(
+        "--output",
+        type=Path,
+        default=Path("attachment-audit"),
+        help="output directory (default: attachment-audit)",
+    )
+    parser.add_argument(
+        "--rt4-ticket-id",
+        help="parent RT4 ticket ID, used if the server requires ticket-scoped attachment URLs",
+    )
+    parser.add_argument("--timeout", type=int, default=300, help="HTTP timeout in seconds (default: 300)")
+    parser.add_argument("-k", "--insecure", action="store_true", help="accept invalid HTTPS certificates")
+    parser.add_argument("--debug", action="store_true", help="log request paths and output details")
+    return parser.parse_args()
+
+
+def main() -> int:
+    args = parse_args()
+    try:
+        auth4 = load_auth(args.auth_file, "rt4")
+        auth5 = load_auth(args.auth_file, "rt5")
+        client4 = rt4.RTClient(
+            auth4["url"], auth4["name"], auth4["password"], args.timeout, args.insecure, args.debug
+        )
+        client5 = rt5.RTClient(auth5["url"], auth5["token"], args.timeout, args.insecure, args.debug)
+
+        if args.debug:
+            print(f"DEBUG attachment ID: {args.attachment_id}", file=sys.stderr)
+            print(f"DEBUG output directory: {args.output}", file=sys.stderr)
+
+        filename4, content4 = fetch_rt4(client4, args.attachment_id, args.rt4_ticket_id)
+        filename5, content5 = fetch_rt5(client5, args.attachment_id)
+
+        attachment_dir = args.output / safe_filename(args.attachment_id)
+        left_path = attachment_dir / "left_content" / filename4
+        right_path = attachment_dir / "right_content" / filename5
+        left_path.parent.mkdir(parents=True, exist_ok=True)
+        right_path.parent.mkdir(parents=True, exist_ok=True)
+        left_path.write_bytes(content4)
+        right_path.write_bytes(content5)
+
+        print(f"RT4: {left_path} ({len(content4)} bytes)")
+        print(f"RT5: {right_path} ({len(content5)} bytes)")
+        if args.debug:
+            print(f"DEBUG RT4 filename={filename4!r}, size_bytes={len(content4)}", file=sys.stderr)
+            print(f"DEBUG RT5 filename={filename5!r}, size_bytes={len(content5)}", file=sys.stderr)
+    except (OSError, ValueError, rt4.RTError, rt5.RTError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

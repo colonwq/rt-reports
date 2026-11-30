@@ -154,6 +154,22 @@ The verifier prints the comparison JSON to standard output when `--output` is om
 
 Attachments present on only one side are also extracted beside the output file under `<RT4-ticket-id>/missing_left/` or `<RT4-ticket-id>/missing_right/`. The folder name indicates which side lacks the attachment. Existing attachment filenames are used when available; otherwise files are named `missing-001.txt`, `missing-002.txt`, and so on. The comparison JSON lists extracted paths and any contents that RT did not make available.
 
+### Audit One Attachment
+
+`audit_rt_attachment.py` downloads the attachment ID from both systems using the credentials and endpoint URLs in the auth JSON file:
+
+```bash
+python3 audit_rt_attachment.py 12345 --auth-file auth.json --output attachment-comparison
+```
+
+The files are written as `attachment-comparison/12345/left_content/<filename>` and `attachment-comparison/12345/right_content/<filename>`. If RT does not provide a filename, the script uses `file_001`. The default output directory is `attachment-audit`, and the default auth file is `example-auth.json`.
+
+RT4 REST 1.0 may require the parent ticket ID for its attachment endpoint. If direct attachment-ID lookup fails on that server, retry with:
+
+```bash
+python3 audit_rt_attachment.py 12345 --rt4-ticket-id 67890 --auth-file auth.json --output attachment-comparison
+```
+
 Alongside `comparison.json`, this writes four focused JSON reports: `comparison_missing_tickets.json`, `comparison_ticket_metadata_differences.json`, `comparison_attachment_differences.json`, and `comparison_attachment_content_differences.json`. They cover tickets present in only one input, ticket ID/title/creation-date/attachment-count changes, attachment ID/type/name changes or missing attachments, and attachment size/MD5 changes, respectively. The aggregate comparison JSON also includes these categories and the existing reply/comment message comparison.
 
 Tickets are matched by ID first, then by a unique normalized subject and creation-time pair if IDs differ. Creation timestamps with an explicit timezone (such as RT 5's UTC timestamps) are compared as instants; timezone-naive RT 4.4 timestamps are interpreted as local time in `America/Chicago`. Attachments are paired by ID, then filename and type/name, so changed size or checksum can be reported separately from attachment metadata changes. `from_right` means present only in the first (left) input; `from_left` means present only in the second (right) input. RT 4.4 attachment encoding can produce checksum differences even when source files are the same, so review those differences with the RT 4.4 encoding caveat above. The audit JSON does not associate attachments or ticket metadata with a transaction, so those report entries have a null transaction ID and URL rather than an inferred link.
