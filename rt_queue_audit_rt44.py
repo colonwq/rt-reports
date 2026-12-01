@@ -236,14 +236,16 @@ def ticket_attachments(
             response = client.request_bytes(
                 ticket_path + "/attachments/" + quote(attachment_id, safe="") + "/content"
             )
-            raw_content = remove_last_attachment_line(extract_attachment_bytes(response))
+            response_content = extract_attachment_bytes(response)
+            response_checksum = md5_hex(response_content)
+            raw_content = remove_last_attachment_line(response_content)
             size_bytes = len(raw_content)
             checksum = md5_hex(raw_content)
-            if is_ignored_attachment_md5(checksum):
+            if is_ignored_attachment_md5(response_checksum) or is_ignored_attachment_md5(checksum):
                 client.log_debug(
                     "DATA",
                     f"ticket/{ticket_id}/attachment/{attachment_id}",
-                    f"ignored standard system-message attachment with md5={checksum}",
+                    f"ignored standard system-message attachment with md5={response_checksum} (raw), {checksum} (trimmed)",
                 )
                 continue
             if contents is not None:

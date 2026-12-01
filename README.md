@@ -71,7 +71,7 @@ python rt_queue_audit_rt44.py "General" --server https://rt.example.com --userna
 
 This disables TLS certificate validation and makes the connection vulnerable to interception. Prefer installing or trusting the correct CA certificate instead.
 
-REST 1.0 reports attachment data through a legacy content endpoint. The RT 4.4.3 audit removes the final line from the extracted attachment body before calculating its MD5 and size. It also stores that trimmed body when attachment contents are captured. Because this rule is applied to binary files too, it can alter binary attachments; the returned bytes may also differ from the original upload due to RT's encoding.
+REST 1.0 reports attachment data through a legacy content endpoint. The RT 4.4.3 audit removes the final line from the extracted attachment body before calculating its reported MD5 and size. For system-message filtering, it checks both the untrimmed REST body MD5 and the trimmed-body MD5, since the known hashes may refer to either representation. It stores the trimmed body when attachment contents are captured. Because trimming is applied to binary files too, it can alter binary attachments; the returned bytes may also differ from the original upload due to RT's encoding.
 
 ### Automatic Retry Wrapper
 
