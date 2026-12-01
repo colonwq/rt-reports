@@ -9,6 +9,7 @@ from typing import Any
 IGNORED_ATTACHMENT_MD5S = frozenset({
     "4adaa64111b14cdc04cfe515ac7ce9b7",
     "50a29513223c0678884f6b2fda0bad94",
+    "d17d7648674ad441fb86d5ded91a49a3",
 })
 
 
