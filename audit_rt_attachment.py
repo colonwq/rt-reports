@@ -15,7 +15,7 @@ from urllib.parse import quote
 import rt_queue_audit as rt5
 import rt_queue_audit_rt44 as rt4
 from rt_auth import load_auth
-from rt_attachment_rules import is_ignored_attachment_md5
+from rt_attachment_rules import is_file_upload_attachment, is_ignored_attachment_md5
 
 
 def safe_filename(value: Any, fallback_name: str) -> str:
@@ -28,11 +28,20 @@ def safe_filename(value: Any, fallback_name: str) -> str:
     return name
 
 
-def fetch_rt5(client: rt5.RTClient, attachment_id: str) -> tuple[str, bytes]:
+def fetch_rt5(client: rt5.RTClient, attachment_id: str) -> tuple[str, bytes] | None:
     response = client.get_json("attachment/" + quote(attachment_id, safe=""))
     if not isinstance(response, dict):
         raise rt5.RTError(f"Unexpected RT5 attachment response for ID {attachment_id}")
-    filename = safe_filename(response.get("Filename", response.get("FileName")), f"file_{attachment_id}")
+    raw_filename = response.get("Filename", response.get("FileName"))
+    transaction_id = rt5.value_id(response.get("TransactionId"))
+    if transaction_id is None:
+        return None
+    transaction = client.get_json("transaction/" + quote(transaction_id, safe=""))
+    if not isinstance(transaction, dict) or not is_file_upload_attachment(
+        transaction.get("Type"), transaction.get("Creator"), raw_filename
+    ):
+        return None
+    filename = safe_filename(raw_filename, f"file_{attachment_id}")
     encoded_content = response.get("Content")
     if not isinstance(encoded_content, str):
         raise rt5.RTError(f"RT5 did not return content for attachment {attachment_id}")
@@ -47,12 +56,18 @@ def fetch_rt4(
     client: rt4.RTClient,
     attachment_id: str,
     ticket_id: str | None,
-) -> tuple[str, bytes]:
+) -> tuple[str, bytes] | None:
     encoded_id = quote(attachment_id, safe="")
     direct_error: rt4.RTError | None = None
     try:
         detail = rt4.parse_fields(client.get_text("attachment/" + encoded_id))
-        filename = safe_filename(detail.get("Filename"), f"file_{attachment_id}")
+        transaction_id = detail.get("TransactionId")
+        filename_value = detail.get("Filename")
+        if transaction_id is None or not is_rt4_file_upload(
+            client, str(transaction_id), ticket_id, filename_value
+        ):
+            return None
+        filename = safe_filename(filename_value, f"file_{attachment_id}")
         response = client.request_bytes("attachment/" + encoded_id + "/content")
         return filename, rt4.extract_attachment_bytes(response)
     except rt4.RTError as exc:
@@ -62,7 +77,13 @@ def fetch_rt4(
         encoded_ticket_id = quote(ticket_id, safe="")
         attachment_path = f"ticket/{encoded_ticket_id}/attachments/{encoded_id}"
         detail = rt4.parse_fields(client.get_text(attachment_path))
-        filename = safe_filename(detail.get("Filename"), f"file_{attachment_id}")
+        transaction_id = detail.get("TransactionId")
+        filename_value = detail.get("Filename")
+        if transaction_id is None or not is_rt4_file_upload(
+            client, str(transaction_id), ticket_id, filename_value
+        ):
+            return None
+        filename = safe_filename(filename_value, f"file_{attachment_id}")
         response = client.request_bytes(attachment_path + "/content")
         return filename, rt4.extract_attachment_bytes(response)
 
@@ -70,6 +91,37 @@ def fetch_rt4(
         f"Could not fetch RT4 attachment {attachment_id} directly ({direct_error}); "
         "if this RT4 server requires ticket-scoped attachment URLs, retry with --rt4-ticket-id"
     )
+
+
+def is_rt4_file_upload(
+    client: rt4.RTClient,
+    transaction_id: str,
+    ticket_id: str | None,
+    filename: Any,
+) -> bool:
+    if ticket_id:
+        history = rt4.ticket_history(client, ticket_id)
+        transaction = next(
+            (
+                item for item in history
+                if (match := re.search(r"(\d+)$", str(item.get("id", ""))))
+                and match.group(1) == transaction_id
+            ),
+            None,
+        )
+        if transaction is None:
+            return False
+        transaction_type = transaction.get("Type")
+        creator = transaction.get("Creator")
+    else:
+        payload = client.request_bytes(
+            "transaction/" + quote(transaction_id, safe=""),
+            form={"format": "l"},
+        ).decode("utf-8", errors="replace")
+        transaction = rt4.parse_fields(payload)
+        transaction_type = transaction.get("Type")
+        creator = transaction.get("Creator")
+    return is_file_upload_attachment(transaction_type, creator, filename)
 
 
 def ignored_system_message_sides(content4: bytes, content5: bytes) -> list[str]:
@@ -121,8 +173,13 @@ def main() -> int:
             print(f"DEBUG attachment ID: {args.attachment_id}", file=sys.stderr)
             print(f"DEBUG output directory: {args.output}", file=sys.stderr)
 
-        filename4, content4 = fetch_rt4(client4, args.attachment_id, args.rt4_ticket_id)
-        filename5, content5 = fetch_rt5(client5, args.attachment_id)
+        rt4_result = fetch_rt4(client4, args.attachment_id, args.rt4_ticket_id)
+        rt5_result = fetch_rt5(client5, args.attachment_id)
+        if rt4_result is None or rt5_result is None:
+            print(f"Attachment {args.attachment_id} is not a named upload on an allowed user transaction; no files written.")
+            return 0
+        filename4, content4 = rt4_result
+        filename5, content5 = rt5_result
         ignored_sides = ignored_system_message_sides(content4, content5)
         if ignored_sides:
             print(

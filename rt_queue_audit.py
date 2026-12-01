@@ -18,7 +18,7 @@ from urllib.parse import quote, urlencode, urlsplit
 from urllib.request import HTTPSHandler, Request, build_opener
 from rt_report_writer import JSONReportWriter
 from rt_auth import load_auth, redacted_url
-from rt_attachment_rules import is_ignored_attachment_md5
+from rt_attachment_rules import is_file_upload_attachment, is_ignored_attachment_md5, is_user_message_transaction
 
 
 API_SUFFIX = "/REST/2.0"
@@ -165,8 +165,16 @@ def load_queue(client: RTClient, queue: str) -> dict[str, Any]:
     return result
 
 
-def ticket_updates(client: RTClient, ticket_id: str) -> tuple[list[dict[str, Any]], str | None]:
-    history = client.collection(f"ticket/{quote(ticket_id, safe='')}/history")
+def ticket_history(client: RTClient, ticket_id: str) -> list[dict[str, Any]]:
+    return client.collection(f"ticket/{quote(ticket_id, safe='')}/history")
+
+
+def ticket_updates(
+    client: RTClient,
+    ticket_id: str,
+    history: list[dict[str, Any]] | None = None,
+) -> tuple[list[dict[str, Any]], str | None]:
+    history = history if history is not None else ticket_history(client, ticket_id)
     updates: list[dict[str, Any]] = []
     content_by_id: dict[str, bytes] = {}
     all_content_available = True
@@ -191,6 +199,11 @@ def ticket_updates(client: RTClient, ticket_id: str) -> tuple[list[dict[str, Any
             continue
 
         transaction = client.get_json("transaction/" + quote(transaction_id, safe=""))
+        if isinstance(transaction, dict) and not is_user_message_transaction(
+            transaction.get("Type", update_type),
+            transaction.get("Creator", entry.get("Creator", entry.get("creator"))),
+        ):
+            continue
         content = transaction.get("Content") if isinstance(transaction, dict) else None
         content_bytes = content.encode("utf-8") if isinstance(content, str) else None
         updates.append({
@@ -227,7 +240,14 @@ def ticket_attachments(
     client: RTClient,
     ticket_id: str,
     contents: dict[str, bytes] | None = None,
+    history: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
+    history = history if history is not None else ticket_history(client, ticket_id)
+    transactions = {
+        str(value_id(entry)): entry
+        for entry in history
+        if value_id(entry) is not None
+    }
     entries = client.collection(f"ticket/{quote(ticket_id, safe='')}/attachments")
     attachments: list[dict[str, Any]] = []
     for entry in entries:
@@ -237,6 +257,24 @@ def ticket_attachments(
             if attachment_id is not None
             else entry
         )
+        transaction_id = value_id(detail.get("TransactionId")) if isinstance(detail, dict) else None
+        transaction = transactions.get(transaction_id or "")
+        if transaction is not None and not transaction.get("Creator", transaction.get("creator")):
+            transaction_detail = client.get_json("transaction/" + quote(transaction_id or "", safe=""))
+            if isinstance(transaction_detail, dict):
+                transaction = {**transaction, **transaction_detail}
+        filename = detail.get("Filename", detail.get("FileName")) if isinstance(detail, dict) else None
+        if transaction is None or not is_file_upload_attachment(
+            transaction.get("Type", transaction.get("type")),
+            transaction.get("Creator", transaction.get("creator")),
+            filename,
+        ):
+            client.log_debug(
+                "DATA",
+                f"ticket/{ticket_id}/attachment/{attachment_id}",
+                f"skipped non-upload/message attachment; transaction_id={transaction_id!r}, transaction_type={transaction.get('Type', transaction.get('type')) if transaction else None!r}, filename={filename!r}",
+            )
+            continue
         content = detail.get("Content") if isinstance(detail, dict) else None
         size_bytes: int | None = None
         checksum: str | None = None
@@ -269,7 +307,7 @@ def ticket_attachments(
 
         attachments.append({
             "id": attachment_id,
-            "filename": detail.get("Filename", detail.get("FileName")) if isinstance(detail, dict) else None,
+            "filename": filename,
             "content_type": detail.get("ContentType", detail.get("FileType")) if isinstance(detail, dict) else None,
             "created": detail.get("Created") if isinstance(detail, dict) else None,
             "size_bytes": size_bytes,
@@ -323,8 +361,9 @@ def build_report(
             continue
         print(f"Processing ticket {index} (ID {ticket_id})...", file=sys.stderr)
         details = client.get_json("ticket/" + quote(ticket_id, safe=""))
-        attachments = ticket_attachments(client, ticket_id)
-        updates, updates_md5 = ticket_updates(client, ticket_id)
+        history = ticket_history(client, ticket_id)
+        attachments = ticket_attachments(client, ticket_id, history=history)
+        updates, updates_md5 = ticket_updates(client, ticket_id, history)
         client.log_debug(
             "DATA",
             f"ticket/{ticket_id}",

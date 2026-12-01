@@ -159,7 +159,7 @@ Attachments present on only one side are also extracted beside the output file u
 
 ### Audit One Attachment
 
-`audit_rt_attachment.py` downloads the attachment ID from both systems using the credentials and endpoint URLs in the auth JSON file:
+`audit_rt_attachment.py` downloads the attachment ID from both systems using the credentials and endpoint URLs in the auth JSON file. It writes files only when each side identifies the attachment as a named upload on a Create, AddAttachment, user Correspond, or user Comment transaction:
 
 ```bash
 python3 audit_rt_attachment.py 12345 --auth-file example-auth.json --output attachment-comparison
@@ -177,7 +177,7 @@ python3 audit_rt_attachment.py 12345 --rt4-ticket-id 67890 --auth-file example-a
 
 ### Audit All Ticket Attachments
 
-`audit_rt_ticket_attachments.py` downloads every available attachment for the supplied ticket ID from both systems:
+`audit_rt_ticket_attachments.py` downloads every available named file upload on a Create, AddAttachment, user Correspond, or user Comment transaction for the supplied ticket ID from both systems. It excludes status/Set/email-record transactions and MIME wrappers or message body parts:
 
 ```bash
 python3 audit_rt_ticket_attachments.py 12345 --auth-file example-auth.json --output attachment-comparison
@@ -195,7 +195,7 @@ Attachments with MD5 `4adaa64111b14cdc04cfe515ac7ce9b7`, `50a29513223c0678884f6b
 
 ## Report Contents
 
-The JSON report includes queue details and a ticket entry for each matching ticket. Each ticket contains its ID, subject, creation time, last-updated time, attachment count and attachment records, plus reply/comment transaction records. Attachment records include the attachment creation/add time when RT provides it.
+The JSON report includes queue details and a ticket entry for each matching ticket. Each ticket contains its ID, subject, creation time, last-updated time, attachment count and attachment records, plus user-authored correspondence and comment records. Attachments are included only when they have a filename and belong to a Create, AddAttachment, user Correspond, or user Comment transaction with a known non-system creator. This excludes MIME message wrappers/body parts, status changes, Set transactions, and email-record transactions for sent notifications. Attachment records include the attachment creation/add time when RT provides it.
 
 When comparing systems, changes are considered only through the other system's ticket `last_updated` time. Reply/comment updates and attachments added after that time are excluded for missing-item checks, in both comparison directions. Attachment counts are computed from the attachments within that comparison window.
 
@@ -209,9 +209,9 @@ python rt_queue_audit.py "General" --server https://rt.example.com --token "RT_T
 
 For RT 4.4.3, use the same `--resume` option with `rt_queue_audit_rt44.py`. The state records the last fully written ticket ID, output byte offset, and summary counters. Resume truncates any incomplete JSON written after that checkpoint, preserves completed tickets, and continues with higher ticket IDs. Use the same queue, server, output path, and state file as the original run. A custom checkpoint path can be supplied with `--state-file` on both the original and resumed commands. Keep the state file until the report is complete; it can be deleted afterward.
 
-Each attachment record includes its ID, filename, content type, size in bytes, and MD5 checksum. The total attachment count and the sum of available attachment sizes are included at the report level.
+Each included file attachment record includes its ID, filename, content type, size in bytes, and MD5 checksum. The total included file-attachment count and the sum of their available sizes are included at the report level.
 
-Each reply/comment record includes its transaction ID and type, creation time, UTF-8 content size, and MD5 checksum. Status transactions are excluded regardless of whether RT or a user made the status change. The ticket-level `reply_comment_content_md5` is an aggregate MD5 of transaction `Content` values encoded as UTF-8 and concatenated in transaction ID order without separators. This aggregate is `null` if RT does not return content for any selected transaction.
+Each user-authored correspondence/comment record includes its transaction ID and type, creation time, UTF-8 content size, and MD5 checksum. System-generated correspondence/comments, status changes, and email-record transactions are excluded. The ticket-level `reply_comment_content_md5` is an aggregate MD5 of included transaction `Content` values encoded as UTF-8 and concatenated in transaction ID order without separators. This aggregate is `null` if RT does not return content for any selected transaction.
 
 A `null` individual checksum indicates the content could not be retrieved or MD5 was unavailable. Attachment size may still be reported when RT provides a length even if its content is unavailable. The report contains checksums and metadata, not attachment or reply bodies.
 

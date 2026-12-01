@@ -20,12 +20,11 @@ from urllib.parse import quote, urlencode, urlsplit
 from urllib.request import HTTPSHandler, HTTPCookieProcessor, Request, build_opener
 from rt_report_writer import JSONReportWriter
 from rt_auth import load_auth, redacted_url
-from rt_attachment_rules import is_ignored_attachment_md5
+from rt_attachment_rules import is_file_upload_attachment, is_ignored_attachment_md5, is_user_message_transaction
 
 
 API_SUFFIX = "/REST/1.0"
 FIELD_LINE = re.compile(r"^([^:\r\n]+):(?: ?(.*))?$")
-UPDATE_TYPES = {"correspond", "comment"}
 
 
 class RTError(Exception):
@@ -147,10 +146,6 @@ def md5_hex(data: bytes) -> str | None:
         return None
 
 
-def is_status_transaction(transaction_type: Any) -> bool:
-    return str(transaction_type or "").strip().casefold() == "status"
-
-
 def ticket_ids(search_response: str) -> list[str]:
     found = re.findall(r"\bticket/(\d+)\b", search_response)
     return list(dict.fromkeys(found))
@@ -171,6 +166,14 @@ def attachment_ids(response: str) -> list[str]:
 def history_records(response: str) -> list[dict[str, str]]:
     records = re.split(r"(?m)^--\s*$", response)
     return [parse_fields(record) for record in records if "Type:" in record]
+
+
+def ticket_history(client: RTClient, ticket_id: str) -> list[dict[str, str]]:
+    response = client.get_text(
+        "ticket/" + quote(ticket_id, safe="") + "/history",
+        {"format": "l"},
+    )
+    return history_records(response)
 
 
 def extract_attachment_bytes(response: bytes) -> bytes:
@@ -214,7 +217,15 @@ def ticket_attachments(
     client: RTClient,
     ticket_id: str,
     contents: dict[str, bytes] | None = None,
+    history: list[dict[str, str]] | None = None,
 ) -> list[dict[str, Any]]:
+    history = history if history is not None else ticket_history(client, ticket_id)
+    transactions: dict[str, dict[str, str]] = {}
+    for fields in history:
+        transaction_match = re.search(r"\d+", fields.get("id", ""))
+        if transaction_match:
+            transactions[transaction_match.group(0)] = fields
+
     ticket_path = "ticket/" + quote(ticket_id, safe="")
     listing = client.get_text(ticket_path + "/attachments")
     results: list[dict[str, Any]] = []
@@ -228,6 +239,19 @@ def ticket_attachments(
             )
         except RTError as exc:
             detail_error = str(exc)
+
+        transaction_id = detail.get("TransactionId")
+        transaction = transactions.get(str(transaction_id)) if transaction_id is not None else None
+        filename = detail.get("Filename")
+        if transaction is None or not is_file_upload_attachment(
+            transaction.get("Type"), transaction.get("Creator"), filename
+        ):
+            client.log_debug(
+                "DATA",
+                f"ticket/{ticket_id}/attachment/{attachment_id}",
+                f"skipped non-upload/message attachment; transaction_id={transaction_id!r}, transaction_type={transaction.get('Type') if transaction else None!r}, filename={filename!r}",
+            )
+            continue
 
         size_bytes: int | None = None
         checksum: str | None = None
@@ -274,20 +298,19 @@ def ticket_attachments(
     return results
 
 
-def ticket_updates(client: RTClient, ticket_id: str) -> tuple[list[dict[str, Any]], str | None]:
-    response = client.get_text(
-        "ticket/" + quote(ticket_id, safe="") + "/history",
-        {"format": "l"},
-    )
+def ticket_updates(
+    client: RTClient,
+    ticket_id: str,
+    history: list[dict[str, str]] | None = None,
+) -> tuple[list[dict[str, Any]], str | None]:
+    history = history if history is not None else ticket_history(client, ticket_id)
     updates: list[dict[str, Any]] = []
     content_by_id: dict[str, bytes] = {}
     complete = True
 
-    for fields in history_records(response):
+    for fields in history:
         update_type = fields.get("Type", "")
-        if is_status_transaction(update_type):
-            continue
-        if update_type.lower() not in UPDATE_TYPES:
+        if not is_user_message_transaction(update_type, fields.get("Creator")):
             continue
 
         update_id_match = re.search(r"\d+", fields.get("id", ""))
@@ -345,8 +368,9 @@ def build_report(
             continue
         print(f"Processing ticket {index}/{len(ids)} (ID {ticket_id})...", file=sys.stderr)
         fields = parse_fields(client.get_text(f"ticket/{quote(ticket_id, safe='')}/show"))
-        attachments = ticket_attachments(client, ticket_id)
-        updates, updates_md5 = ticket_updates(client, ticket_id)
+        history = ticket_history(client, ticket_id)
+        attachments = ticket_attachments(client, ticket_id, history=history)
+        updates, updates_md5 = ticket_updates(client, ticket_id, history)
         client.log_debug(
             "DATA",
             f"ticket/{ticket_id}",
