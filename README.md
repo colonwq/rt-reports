@@ -164,6 +164,8 @@ python3 audit_rt_attachment.py 12345 --auth-file example-auth.json --output atta
 
 The files are written as `attachment-comparison/12345/left_content/<filename>` and `attachment-comparison/12345/right_content/<filename>`. If RT does not provide a filename, the script uses `file_<attachment-id>`. The default output directory is `attachment-audit`, and the default auth file is `example-auth.json`.
 
+If either fetched copy has one of the known standard system-message MD5s listed above, the script reports the match and does not write either copy.
+
 RT4 REST 1.0 may require the parent ticket ID for its attachment endpoint. If direct attachment-ID lookup fails on that server, retry with:
 
 ```bash
@@ -186,7 +188,7 @@ Tickets are matched by ID first, then by a unique normalized subject and creatio
 
 For RT 4.4 (REST 1.0) versus RT 5 (REST 2.0), an RT4 attachment count exactly one lower than RT5 is treated as an expected metadata difference and does not appear in the ticket metadata differences. Attachments are still compared individually, so any specific attachment present on only one side remains reported.
 
-Attachments with MD5 `4adaa64111b14cdc04cfe515ac7ce9b7` or `50a29513223c0678884f6b2fda0bad94` are treated as standard system messages and excluded from attachment counts and attachment comparisons.
+Attachments with MD5 `4adaa64111b14cdc04cfe515ac7ce9b7` or `50a29513223c0678884f6b2fda0bad94` are treated as standard system messages. Both queue audit scripts omit them from ticket attachment lists, captured-content maps, per-ticket and total attachment counts/sizes, and the comparison reports.
 
 ## Report Contents
 

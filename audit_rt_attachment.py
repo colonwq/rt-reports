@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import hashlib
 import re
 import sys
 from pathlib import Path
@@ -14,6 +15,7 @@ from urllib.parse import quote
 import rt_queue_audit as rt5
 import rt_queue_audit_rt44 as rt4
 from rt_auth import load_auth
+from rt_attachment_rules import is_ignored_attachment_md5
 
 
 def safe_filename(value: Any, fallback_name: str) -> str:
@@ -70,6 +72,14 @@ def fetch_rt4(
     )
 
 
+def ignored_system_message_sides(content4: bytes, content5: bytes) -> list[str]:
+    checksums = {
+        "RT4": hashlib.md5(rt4.remove_last_attachment_line(content4)).hexdigest(),
+        "RT5": hashlib.md5(content5).hexdigest(),
+    }
+    return [side for side, checksum in checksums.items() if is_ignored_attachment_md5(checksum)]
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Download one attachment from RT4 and RT5 into side-by-side content directories."
@@ -113,6 +123,15 @@ def main() -> int:
 
         filename4, content4 = fetch_rt4(client4, args.attachment_id, args.rt4_ticket_id)
         filename5, content5 = fetch_rt5(client5, args.attachment_id)
+        ignored_sides = ignored_system_message_sides(content4, content5)
+        if ignored_sides:
+            print(
+                f"Attachment {args.attachment_id} matches a standard system-message MD5 on "
+                f"{', '.join(ignored_sides)}; no files written."
+            )
+            if args.debug:
+                print(f"DEBUG ignored system-message attachment on: {', '.join(ignored_sides)}", file=sys.stderr)
+            return 0
 
         attachment_dir = args.output / safe_filename(args.attachment_id)
         left_path = attachment_dir / "left_content" / filename4

@@ -20,6 +20,7 @@ from urllib.parse import quote, urlencode, urlsplit
 from urllib.request import HTTPSHandler, HTTPCookieProcessor, Request, build_opener
 from rt_report_writer import JSONReportWriter
 from rt_auth import load_auth, redacted_url
+from rt_attachment_rules import is_ignored_attachment_md5
 
 
 API_SUFFIX = "/REST/1.0"
@@ -238,6 +239,13 @@ def ticket_attachments(
             raw_content = remove_last_attachment_line(extract_attachment_bytes(response))
             size_bytes = len(raw_content)
             checksum = md5_hex(raw_content)
+            if is_ignored_attachment_md5(checksum):
+                client.log_debug(
+                    "DATA",
+                    f"ticket/{ticket_id}/attachment/{attachment_id}",
+                    f"ignored standard system-message attachment with md5={checksum}",
+                )
+                continue
             if contents is not None:
                 contents[str(attachment_id)] = raw_content
         except RTError as exc:
@@ -408,6 +416,7 @@ def main() -> int:
             api_base = root if root.lower().endswith(API_SUFFIX.lower()) else root + API_SUFFIX
             notes = {
                 "attachment_md5": "MD5 of the REST 1.0 attachment /content body after removing its final line; original binary reconstruction can vary by RT encoding.",
+                "ignored_attachments": "Two standard system-message attachments are omitted by MD5.",
                 "update_md5": "MD5 of UTF-8 history Content; aggregate concatenates available contents in transaction ID order with no separators.",
                 "unavailable_content": "A null checksum means content was unavailable or MD5 could not be calculated.",
             }

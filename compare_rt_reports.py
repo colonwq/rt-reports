@@ -11,12 +11,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
-
-
-IGNORED_ATTACHMENT_MD5S = {
-    "4adaa64111b14cdc04cfe515ac7ce9b7",
-    "50a29513223c0678884f6b2fda0bad94",
-}
+from rt_attachment_rules import IGNORED_ATTACHMENT_MD5S, is_ignored_attachment_md5
 
 
 def load_report(path: Path) -> dict[str, Any]:
@@ -244,7 +239,7 @@ def ticket_attachment_items(ticket: dict[str, Any]) -> list[dict[str, Any]]:
     return [
         item for item in ticket.get("attachments", [])
         if isinstance(item, dict)
-        and normalized(item.get("md5")) not in IGNORED_ATTACHMENT_MD5S
+        and not is_ignored_attachment_md5(item.get("md5"))
     ]
 
 
