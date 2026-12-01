@@ -186,6 +186,8 @@ Tickets are matched by ID first, then by a unique normalized subject and creatio
 
 For RT 4.4 (REST 1.0) versus RT 5 (REST 2.0), an RT4 attachment count exactly one lower than RT5 is treated as an expected metadata difference and does not appear in the ticket metadata differences. Attachments are still compared individually, so any specific attachment present on only one side remains reported.
 
+Attachments with MD5 `4adaa64111b14cdc04cfe515ac7ce9b7` or `50a29513223c0678884f6b2fda0bad94` are treated as standard system messages and excluded from attachment counts and attachment comparisons.
+
 ## Report Contents
 
 The JSON report includes queue details and a ticket entry for each matching ticket. Each ticket contains its ID, subject, creation time, last-updated time, attachment count and attachment records, plus reply/comment transaction records. Attachment records include the attachment creation/add time when RT provides it.

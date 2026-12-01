@@ -13,6 +13,12 @@ from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 
+IGNORED_ATTACHMENT_MD5S = {
+    "4adaa64111b14cdc04cfe515ac7ce9b7",
+    "50a29513223c0678884f6b2fda0bad94",
+}
+
+
 def load_report(path: Path) -> dict[str, Any]:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -235,12 +241,19 @@ def pair_attachments(
 
 
 def ticket_attachment_items(ticket: dict[str, Any]) -> list[dict[str, Any]]:
-    return [item for item in ticket.get("attachments", []) if isinstance(item, dict)]
+    return [
+        item for item in ticket.get("attachments", [])
+        if isinstance(item, dict)
+        and normalized(item.get("md5")) not in IGNORED_ATTACHMENT_MD5S
+    ]
 
 
 def ticket_attachment_count(ticket: dict[str, Any]) -> int:
+    attachments = ticket.get("attachments")
+    if isinstance(attachments, list):
+        return len(ticket_attachment_items(ticket))
     count = ticket.get("attachment_count")
-    return count if isinstance(count, int) else len(ticket_attachment_items(ticket))
+    return count if isinstance(count, int) else 0
 
 
 def compare_ticket_metadata(
@@ -350,12 +363,12 @@ def compare_attachments(
     right_ticket: dict[str, Any],
 ) -> dict[str, Any] | None:
     left_items = [
-        item for item in left_ticket.get("attachments", [])
-        if isinstance(item, dict) and not attachment_content_unavailable(item)
+        item for item in ticket_attachment_items(left_ticket)
+        if not attachment_content_unavailable(item)
     ]
     right_items = [
-        item for item in right_ticket.get("attachments", [])
-        if isinstance(item, dict) and not attachment_content_unavailable(item)
+        item for item in ticket_attachment_items(right_ticket)
+        if not attachment_content_unavailable(item)
     ]
     remaining_right = set(range(len(right_items)))
     remaining_left: list[dict[str, Any]] = []
@@ -537,6 +550,7 @@ def compare_reports(
             "creation_time_matching": "Creation timestamps with an explicit timezone are compared as instants; timezone-naive timestamps are interpreted as America/Chicago local time before comparison.",
             "change_cutoff": "Per-ticket attachments and reply/comment updates later than the other report's last_updated time are excluded from comparison.",
             "attachment_count_tolerance": "For RT 4.4 (REST 1.0) versus RT 5 (REST 2.0), RT4 having exactly one fewer attachment is treated as an expected count difference.",
+            "ignored_attachment_md5s": sorted(IGNORED_ATTACHMENT_MD5S),
             "attachment_matching": "Attachments are matched by MD5 first, then normalized filename and size to identify changed content, then by ID when hashes and metadata are unavailable.",
             "message_matching": "Reply/comment messages are paired by type and creation timestamp; matching content MD5s are compared. RT 4.4 attachment byte encoding may cause checksum differences.",
             "direction": "from_right means present only in the left input report; from_left means present only in the right input report.",
