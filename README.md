@@ -175,6 +175,14 @@ RT4 REST 1.0 may require the parent ticket ID for its attachment endpoint. If di
 python3 audit_rt_attachment.py 12345 --rt4-ticket-id 67890 --auth-file example-auth.json --output attachment-comparison
 ```
 
+Omit the positional attachment ID and provide `--ticket-id` to download all eligible file uploads for a ticket instead:
+
+```bash
+python3 audit_rt_attachment.py --ticket-id 10209 --auth-file example-auth.json --output attachment-comparison
+```
+
+This writes `attachment-comparison/10209/left_content/` for RT4 and `attachment-comparison/10209/right_content/` for RT5. Use `--rt4-ticket-id` or `--rt5-ticket-id` if the corresponding ticket IDs differ; the directory remains named after `--ticket-id`.
+
 ### Audit All Ticket Attachments
 
 `audit_rt_ticket_attachments.py` downloads every available named file upload on a Create, AddAttachment, user Correspond, or user Comment transaction for the supplied ticket ID from both systems. It excludes status/Set/email-record transactions and MIME wrappers or message body parts:

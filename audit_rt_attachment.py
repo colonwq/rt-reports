@@ -14,6 +14,7 @@ from urllib.parse import quote
 
 import rt_queue_audit as rt5
 import rt_queue_audit_rt44 as rt4
+from audit_rt_ticket_attachments import write_ticket_attachments
 from rt_auth import load_auth
 from rt_attachment_rules import is_file_upload_attachment, is_ignored_attachment_md5
 
@@ -143,9 +144,10 @@ def ignored_system_message_sides(content4: bytes, content5: bytes) -> list[str]:
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Download one attachment from RT4 and RT5 into side-by-side content directories."
+        description="Download one attachment or all attachments for a ticket from RT4 and RT5."
     )
-    parser.add_argument("attachment_id", help="attachment ID to retrieve from both RT systems")
+    parser.add_argument("attachment_id", nargs="?", help="attachment ID to retrieve from both RT systems")
+    parser.add_argument("--ticket-id", help="download all eligible attachments for this ticket when attachment_id is omitted")
     parser.add_argument(
         "--auth-file",
         type=Path,
@@ -160,8 +162,9 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--rt4-ticket-id",
-        help="parent RT4 ticket ID, used if the server requires ticket-scoped attachment URLs",
+        help="RT4 ticket ID override; in attachment mode also enables ticket-scoped attachment lookup",
     )
+    parser.add_argument("--rt5-ticket-id", help="RT5 ticket ID override for ticket mode")
     parser.add_argument("--timeout", type=int, default=300, help="HTTP timeout in seconds (default: 300)")
     parser.add_argument("-k", "--insecure", action="store_true", help="accept invalid HTTPS certificates")
     parser.add_argument("--debug", action="store_true", help="log request paths and output details")
@@ -170,6 +173,18 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> int:
     args = parse_args()
+    if args.attachment_id is None and args.ticket_id is None:
+        print("Error: provide an attachment ID or --ticket-id", file=sys.stderr)
+        return 2
+    rt4_ticket_id = args.rt4_ticket_id or args.ticket_id
+    rt5_ticket_id = args.rt5_ticket_id or args.ticket_id
+    if args.attachment_id is None and (
+        not args.ticket_id.isdigit()
+        or not rt4_ticket_id.isdigit()
+        or not rt5_ticket_id.isdigit()
+    ):
+        print("Error: ticket IDs must be numeric", file=sys.stderr)
+        return 2
     try:
         auth4 = load_auth(args.auth_file, "rt4")
         auth5 = load_auth(args.auth_file, "rt5")
@@ -179,10 +194,41 @@ def main() -> int:
         client5 = rt5.RTClient(auth5["url"], auth5["token"], args.timeout, args.insecure, args.debug)
 
         if args.debug:
-            print(f"DEBUG attachment ID: {args.attachment_id}", file=sys.stderr)
             print(f"DEBUG output directory: {args.output}", file=sys.stderr)
 
-        rt4_result = fetch_rt4(client4, args.attachment_id, args.rt4_ticket_id)
+        if args.attachment_id is None:
+            if not rt4_ticket_id or not rt5_ticket_id:
+                raise ValueError("ticket mode requires --ticket-id")
+            rt4_contents: dict[str, bytes] = {}
+            rt5_contents: dict[str, bytes] = {}
+            attachments4 = rt4.ticket_attachments(client4, rt4_ticket_id, rt4_contents)
+            attachments5 = rt5.ticket_attachments(client5, rt5_ticket_id, rt5_contents)
+            ticket_dir = args.output / safe_filename(args.ticket_id, f"ticket_{args.ticket_id}")
+            files4, unavailable4 = write_ticket_attachments(
+                attachments4, rt4_contents, ticket_dir / "left_content"
+            )
+            files5, unavailable5 = write_ticket_attachments(
+                attachments5, rt5_contents, ticket_dir / "right_content"
+            )
+            print(f"RT4: wrote {len(files4)} attachment(s) to {ticket_dir / 'left_content'}")
+            print(f"RT5: wrote {len(files5)} attachment(s) to {ticket_dir / 'right_content'}")
+            for side, unavailable in (("RT4", unavailable4), ("RT5", unavailable5)):
+                if unavailable:
+                    print(
+                        f"Warning: {side} content unavailable for attachment ID(s): {', '.join(unavailable)}",
+                        file=sys.stderr,
+                    )
+            if args.debug:
+                print(f"DEBUG RT4 ticket={rt4_ticket_id}, selected={len(attachments4)}, retrieved={len(rt4_contents)}", file=sys.stderr)
+                print(f"DEBUG RT5 ticket={rt5_ticket_id}, selected={len(attachments5)}, retrieved={len(rt5_contents)}", file=sys.stderr)
+            return 0
+
+        if not args.attachment_id.isdigit():
+            raise ValueError("attachment ID must be numeric")
+        if args.debug:
+            print(f"DEBUG attachment ID: {args.attachment_id}", file=sys.stderr)
+
+        rt4_result = fetch_rt4(client4, args.attachment_id, rt4_ticket_id)
         rt5_result = fetch_rt5(client5, args.attachment_id)
         if rt4_result is None or rt5_result is None:
             print(f"Attachment {args.attachment_id} is not a named upload on an allowed user transaction; no files written.")
