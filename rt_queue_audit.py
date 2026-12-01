@@ -106,11 +106,16 @@ class RTClient:
         self,
         path: str,
         params: dict[str, Any] | None = None,
+        item_limit: int | None = None,
     ) -> Any:
         page = 1
+        yielded = 0
         while True:
             page_params = dict(params or {})
-            page_params.update({"page": page, "per_page": PAGE_SIZE})
+            page_size = PAGE_SIZE if item_limit is None else min(PAGE_SIZE, item_limit - yielded)
+            if page_size <= 0:
+                break
+            page_params.update({"page": page, "per_page": page_size})
             result = self.get_json(path, page_params)
             if not isinstance(result, dict) or not isinstance(result.get("items"), list):
                 raise RTError(f"Unexpected collection response from {path}")
@@ -119,6 +124,12 @@ class RTClient:
             for item in page_items:
                 if isinstance(item, dict):
                     yield item
+                    yielded += 1
+                    if item_limit is not None and yielded >= item_limit:
+                        break
+
+            if item_limit is not None and yielded >= item_limit:
+                break
 
             pages = result.get("pages")
             if pages is not None:
@@ -273,7 +284,12 @@ def ticket_attachments(
     return attachments
 
 
-def build_report(client: RTClient, queue_arg: str, writer: JSONReportWriter) -> None:
+def build_report(
+    client: RTClient,
+    queue_arg: str,
+    writer: JSONReportWriter,
+    limit: int | None = None,
+) -> None:
     print(f"Connecting to RT REST2 at {client.api_base}", file=sys.stderr)
     print(f"Resolving queue {queue_arg!r}...", file=sys.stderr)
     queue = load_queue(client, queue_arg)
@@ -281,17 +297,25 @@ def build_report(client: RTClient, queue_arg: str, writer: JSONReportWriter) -> 
     writer.set_queue({"id": queue_id, "name": queue.get("Name")})
     print(f"Resolved queue {queue.get('Name', queue_arg)!r} (ID {queue_id})", file=sys.stderr)
     print("Searching for tickets in the queue...", file=sys.stderr)
-    tickets = client.iter_collection(
-        "tickets",
-        {
-            "query": f"Queue = '{queue_id}'",
-            "fields": "Subject,Created,Queue",
-            "orderby": "id",
-            "order": "ASC",
-        },
+    remaining_limit = None if limit is None else max(0, limit - writer.ticket_count)
+    tickets = (
+        client.iter_collection(
+            "tickets",
+            {
+                "query": f"Queue = '{queue_id}'",
+                "fields": "Subject,Created,Queue",
+                "orderby": "id",
+                "order": "ASC",
+            },
+            item_limit=remaining_limit,
+        )
+        if remaining_limit is None or remaining_limit > 0
+        else ()
     )
 
     for index, item in enumerate(tickets, start=1):
+        if limit is not None and writer.ticket_count >= limit:
+            break
         ticket_id = value_id(item)
         if ticket_id is None:
             continue
@@ -336,6 +360,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--state-file", type=Path, help="checkpoint path (defaults to OUTPUT.state.json)")
     parser.add_argument("--resume", action="store_true", help="resume from the output and state files")
     parser.add_argument("--timeout", type=int, default=60, help="HTTP timeout in seconds (default: 60)")
+    parser.add_argument("--limit", type=int, help="maximum number of tickets to include in the report")
     parser.add_argument(
         "-k", "--insecure", action="store_true",
         help="accept HTTPS certificates without validation (insecure; use only when necessary)",
@@ -347,6 +372,8 @@ def parse_args() -> argparse.Namespace:
 def main() -> int:
     args = parse_args()
     try:
+        if args.limit is not None and args.limit < 1:
+            raise RTError("--limit must be a positive integer")
         auth = load_auth(args.auth_file, "rt5") if args.auth_file else {}
         server = args.server or auth.get("url")
         token = args.token or auth.get("token")
@@ -390,7 +417,7 @@ def main() -> int:
                 client = RTClient(server, token, args.timeout, args.insecure, args.debug)
                 if urlsplit(client.api_base).scheme != "https":
                     print("Warning: the RT token is being sent without HTTPS.", file=sys.stderr)
-                build_report(client, args.queue, writer)
+                build_report(client, args.queue, writer, args.limit)
             except BaseException as exc:
                 writer.close(f"{type(exc).__name__}: {exc}")
                 raise

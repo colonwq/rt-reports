@@ -322,7 +322,12 @@ def ticket_updates(client: RTClient, ticket_id: str) -> tuple[list[dict[str, Any
     return updates, aggregate_md5
 
 
-def build_report(client: RTClient, queue_arg: str, writer: JSONReportWriter) -> None:
+def build_report(
+    client: RTClient,
+    queue_arg: str,
+    writer: JSONReportWriter,
+    limit: int | None = None,
+) -> None:
     print(f"Starting queue audit against {client.api_base}", file=sys.stderr)
     print(f"Resolving queue {queue_arg!r}...", file=sys.stderr)
     queue_name, queue_id = resolve_queue(client, queue_arg)
@@ -332,6 +337,8 @@ def build_report(client: RTClient, queue_arg: str, writer: JSONReportWriter) -> 
     ids = list_ticket_ids(client, queue_name)
     print(f"Found {len(ids)} ticket(s)", file=sys.stderr)
     for index, ticket_id in enumerate(ids, start=1):
+        if limit is not None and writer.ticket_count >= limit:
+            break
         if writer.should_skip_ticket(ticket_id):
             continue
         print(f"Processing ticket {index}/{len(ids)} (ID {ticket_id})...", file=sys.stderr)
@@ -374,6 +381,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--state-file", type=Path, help="checkpoint path (defaults to OUTPUT.state.json)")
     parser.add_argument("--resume", action="store_true", help="resume from the output and state files")
     parser.add_argument("--timeout", type=int, default=300, help="HTTP connect/read timeout in seconds (default: 300)")
+    parser.add_argument("--limit", type=int, help="maximum number of tickets to include in the report")
     parser.add_argument("--debug", action="store_true", help="log REST request paths and response statuses to standard error")
     parser.add_argument(
         "-k", "--insecure", action="store_true",
@@ -385,6 +393,8 @@ def parse_args() -> argparse.Namespace:
 def main() -> int:
     args = parse_args()
     try:
+        if args.limit is not None and args.limit < 1:
+            raise RTError("--limit must be a positive integer")
         auth = load_auth(args.auth_file, "rt4") if args.auth_file else {}
         server = args.server or auth.get("url")
         username = args.username or auth.get("name")
@@ -433,7 +443,7 @@ def main() -> int:
                 client = RTClient(server, username, password, args.timeout, args.insecure, args.debug)
                 if urlsplit(client.api_base).scheme != "https":
                     print("Warning: RT credentials are being sent without HTTPS.", file=sys.stderr)
-                build_report(client, args.queue, writer)
+                build_report(client, args.queue, writer, args.limit)
             except BaseException as exc:
                 writer.close(f"{type(exc).__name__}: {exc}")
                 raise

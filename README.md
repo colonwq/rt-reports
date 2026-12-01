@@ -59,7 +59,7 @@ To read connection details and credentials from `example-auth.json` instead:
 python rt_queue_audit_rt44.py "General" --auth-file example-auth.json --output rt44-report.json
 ```
 
-The queue may also be specified by numeric ID. If the password is omitted, the script prompts for it. As with the RT 5 script, supplying `--password` is supported but can expose it in shell history or process listings. The RT 4.4.3 request connect/read timeout defaults to 300 seconds for large tickets; override it with `--timeout` if needed.
+The queue may also be specified by numeric ID. Use `--limit 100` to process at most 100 tickets. If the password is omitted, the script prompts for it. As with the RT 5 script, supplying `--password` is supported but can expose it in shell history or process listings. The RT 4.4.3 request connect/read timeout defaults to 300 seconds for large tickets; override it with `--timeout` if needed.
 
 Add `--debug` to print request paths and HTTP/RT response statuses to standard error while the report is generated. Debug output does not include credentials, cookies, or response bodies.
 
@@ -103,6 +103,8 @@ With credentials from `example-auth.json`:
 python rt_queue_audit.py "General" --auth-file example-auth.json
 ```
 
+Use `--limit 100` to process at most 100 tickets from the queue.
+
 To save the JSON report to a file, use `--output`:
 
 ```powershell
@@ -122,6 +124,7 @@ The RT 5 script uses RT's token authentication header (`Authorization: token ...
 | `--token` | Required RT authentication token. |
 | `--output` | Optional path for the JSON report. Without it, JSON is written to standard output. |
 | `--timeout` | HTTP connect/read timeout in seconds; defaults to `300` for RT 4.4.3 and `60` for RT 5.0.10. |
+| `--limit` | Optional positive integer limiting the number of tickets included in the report. |
 | `--debug` | Log the selected auth source (secrets redacted), request paths/statuses, timestamps, and ticket/attachment progress to standard error. |
 | `-k`, `--insecure` | Accept HTTPS certificates without validation. Use only when necessary. |
 
