@@ -63,8 +63,12 @@ def fetch_rt4(
         detail = rt4.parse_fields(client.get_text("attachment/" + encoded_id))
         transaction_id = detail.get("TransactionId")
         filename_value = detail.get("Filename")
-        if transaction_id is None or not is_rt4_file_upload(
-            client, str(transaction_id), ticket_id, filename_value
+        if (transaction_id is None and not ticket_id) or not is_rt4_file_upload(
+            client,
+            attachment_id,
+            str(transaction_id) if transaction_id is not None else None,
+            ticket_id,
+            filename_value,
         ):
             return None
         filename = safe_filename(filename_value, f"file_{attachment_id}")
@@ -79,8 +83,12 @@ def fetch_rt4(
         detail = rt4.parse_fields(client.get_text(attachment_path))
         transaction_id = detail.get("TransactionId")
         filename_value = detail.get("Filename")
-        if transaction_id is None or not is_rt4_file_upload(
-            client, str(transaction_id), ticket_id, filename_value
+        if (transaction_id is None and not ticket_id) or not is_rt4_file_upload(
+            client,
+            attachment_id,
+            str(transaction_id) if transaction_id is not None else None,
+            ticket_id,
+            filename_value,
         ):
             return None
         filename = safe_filename(filename_value, f"file_{attachment_id}")
@@ -95,25 +103,21 @@ def fetch_rt4(
 
 def is_rt4_file_upload(
     client: rt4.RTClient,
-    transaction_id: str,
+    attachment_id: str,
+    transaction_id: str | None,
     ticket_id: str | None,
     filename: Any,
 ) -> bool:
     if ticket_id:
         history = rt4.ticket_history(client, ticket_id)
-        transaction = next(
-            (
-                item for item in history
-                if (match := re.search(r"(\d+)$", str(item.get("id", ""))))
-                and match.group(1) == transaction_id
-            ),
-            None,
-        )
+        transaction = rt4.attachment_transaction(history, attachment_id, transaction_id)
         if transaction is None:
             return False
         transaction_type = transaction.get("Type")
         creator = transaction.get("Creator")
     else:
+        if transaction_id is None:
+            return False
         payload = client.request_bytes(
             "transaction/" + quote(transaction_id, safe=""),
             form={"format": "l"},

@@ -176,6 +176,28 @@ def ticket_history(client: RTClient, ticket_id: str) -> list[dict[str, str]]:
     return history_records(response)
 
 
+def attachment_transaction(
+    history: list[dict[str, str]],
+    attachment_id: str,
+    transaction_id: str | None = None,
+) -> dict[str, str] | None:
+    if transaction_id is not None:
+        for item in history:
+            match = re.search(r"(\d+)$", str(item.get("id", "")))
+            if match and match.group(1) == str(transaction_id):
+                return item
+
+    for item in history:
+        field_match = re.search(r"\d+", str(item.get("Field", "")))
+        if (
+            str(item.get("Type", "")).strip().casefold() == "addattachment"
+            and field_match
+            and field_match.group(0) == str(attachment_id)
+        ):
+            return item
+    return None
+
+
 def extract_attachment_bytes(response: bytes) -> bytes:
     """Remove the two REST 1.0 response preamble lines from /content."""
     if not response.startswith(b"RT/"):
@@ -220,11 +242,6 @@ def ticket_attachments(
     history: list[dict[str, str]] | None = None,
 ) -> list[dict[str, Any]]:
     history = history if history is not None else ticket_history(client, ticket_id)
-    transactions: dict[str, dict[str, str]] = {}
-    for fields in history:
-        transaction_match = re.search(r"\d+", fields.get("id", ""))
-        if transaction_match:
-            transactions[transaction_match.group(0)] = fields
 
     ticket_path = "ticket/" + quote(ticket_id, safe="")
     listing = client.get_text(ticket_path + "/attachments")
@@ -241,7 +258,10 @@ def ticket_attachments(
             detail_error = str(exc)
 
         transaction_id = detail.get("TransactionId")
-        transaction = transactions.get(str(transaction_id)) if transaction_id is not None else None
+        transaction = attachment_transaction(history, attachment_id, transaction_id)
+        if transaction_id is None and transaction is not None:
+            transaction_id_match = re.search(r"(\d+)$", str(transaction.get("id", "")))
+            transaction_id = transaction_id_match.group(1) if transaction_id_match else None
         filename = detail.get("Filename")
         if transaction is None or not is_file_upload_attachment(
             transaction.get("Type"), transaction.get("Creator"), filename
