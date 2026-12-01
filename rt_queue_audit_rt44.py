@@ -181,6 +181,7 @@ def attachment_transaction(
     attachment_id: str,
     transaction_id: str | None = None,
     filename: str | None = None,
+    client: RTClient | None = None,
 ) -> dict[str, str] | None:
     if transaction_id is not None:
         for item in history:
@@ -204,6 +205,19 @@ def attachment_transaction(
             history_id = re.search(r"(\d+)$", str(item.get("id", "")))
             if history_id and history_id.group(1) == filename_transaction_id:
                 return item
+        if client is not None:
+            try:
+                transaction = parse_fields(
+                    client.get_text(
+                        "transaction/" + quote(filename_transaction_id, safe=""),
+                        {"format": "l"},
+                    )
+                )
+            except RTError:
+                transaction = {}
+            if transaction.get("Type"):
+                transaction["id"] = filename_transaction_id
+                return transaction
     return None
 
 
@@ -281,7 +295,7 @@ def ticket_attachments(
 
         transaction_id = detail.get("TransactionId")
         filename = detail.get("Filename")
-        transaction = attachment_transaction(history, attachment_id, transaction_id, filename)
+        transaction = attachment_transaction(history, attachment_id, transaction_id, filename, client)
         if transaction_id is None and transaction is not None:
             transaction_id_match = re.search(r"(\d+)$", str(transaction.get("id", "")))
             transaction_id = transaction_id_match.group(1) if transaction_id_match else None

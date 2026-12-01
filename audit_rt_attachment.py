@@ -116,6 +116,7 @@ def is_rt4_file_upload(
             attachment_id,
             transaction_id,
             str(filename or ""),
+            client,
         )
         if transaction is None:
             return False
