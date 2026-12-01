@@ -180,6 +180,7 @@ def attachment_transaction(
     history: list[dict[str, str]],
     attachment_id: str,
     transaction_id: str | None = None,
+    filename: str | None = None,
 ) -> dict[str, str] | None:
     if transaction_id is not None:
         for item in history:
@@ -195,7 +196,28 @@ def attachment_transaction(
             and field_match.group(0) == str(attachment_id)
         ):
             return item
+
+    filename_match = re.match(r"^\d+:(\d+):(.+)$", str(filename or ""))
+    if filename_match:
+        filename_transaction_id = filename_match.group(1)
+        for item in history:
+            history_id = re.search(r"(\d+)$", str(item.get("id", "")))
+            if history_id and history_id.group(1) == filename_transaction_id:
+                return item
     return None
+
+
+def clean_attachment_filename(
+    filename: str | None,
+    transaction: dict[str, str] | None,
+) -> str | None:
+    match = re.match(r"^\d+:(\d+):(.+)$", str(filename or ""))
+    if not match or transaction is None:
+        return filename
+    transaction_id_match = re.search(r"(\d+)$", str(transaction.get("id", "")))
+    if transaction_id_match and transaction_id_match.group(1) == match.group(1):
+        return match.group(2)
+    return filename
 
 
 def extract_attachment_bytes(response: bytes) -> bytes:
@@ -258,11 +280,11 @@ def ticket_attachments(
             detail_error = str(exc)
 
         transaction_id = detail.get("TransactionId")
-        transaction = attachment_transaction(history, attachment_id, transaction_id)
+        filename = detail.get("Filename")
+        transaction = attachment_transaction(history, attachment_id, transaction_id, filename)
         if transaction_id is None and transaction is not None:
             transaction_id_match = re.search(r"(\d+)$", str(transaction.get("id", "")))
             transaction_id = transaction_id_match.group(1) if transaction_id_match else None
-        filename = detail.get("Filename")
         if transaction is None or not is_file_upload_attachment(
             transaction.get("Type"), transaction.get("Creator"), filename
         ):
@@ -272,6 +294,7 @@ def ticket_attachments(
                 f"skipped non-upload/message attachment; transaction_id={transaction_id!r}, transaction_type={transaction.get('Type') if transaction else None!r}, filename={filename!r}",
             )
             continue
+        filename = clean_attachment_filename(filename, transaction)
 
         size_bytes: int | None = None
         checksum: str | None = None
@@ -303,7 +326,7 @@ def ticket_attachments(
 
         results.append({
             "id": attachment_id,
-            "filename": detail.get("Filename"),
+            "filename": filename,
             "content_type": detail.get("ContentType"),
             "created": detail.get("Created"),
             "size_bytes": size_bytes,
@@ -313,7 +336,7 @@ def ticket_attachments(
         client.log_debug(
             "DATA",
             f"ticket/{ticket_id}/attachment/{attachment_id}",
-            f"filename={detail.get('Filename')!r}, created={detail.get('Created')!r}, size_bytes={size_bytes}, md5={checksum}, error={content_error or detail_error!r}",
+            f"filename={filename!r}, created={detail.get('Created')!r}, size_bytes={size_bytes}, md5={checksum}, error={content_error or detail_error!r}",
         )
     return results
 

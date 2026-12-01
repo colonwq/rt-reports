@@ -110,7 +110,12 @@ def is_rt4_file_upload(
 ) -> bool:
     if ticket_id:
         history = rt4.ticket_history(client, ticket_id)
-        transaction = rt4.attachment_transaction(history, attachment_id, transaction_id)
+        transaction = rt4.attachment_transaction(
+            history,
+            attachment_id,
+            transaction_id,
+            str(filename or ""),
+        )
         if transaction is None:
             return False
         transaction_type = transaction.get("Type")
