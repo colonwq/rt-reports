@@ -184,6 +184,8 @@ Alongside `comparison.json`, this writes four focused JSON reports: `comparison_
 
 Tickets are matched by ID first, then by a unique normalized subject and creation-time pair if IDs differ. Creation timestamps with an explicit timezone (such as RT 5's UTC timestamps) are compared as instants; timezone-naive RT 4.4 timestamps are interpreted as local time in `America/Chicago`. Attachments are paired by ID, then filename and type/name, so changed size or checksum can be reported separately from attachment metadata changes. `from_right` means present only in the first (left) input; `from_left` means present only in the second (right) input. RT 4.4 attachment encoding can produce checksum differences even when source files are the same, so review those differences with the RT 4.4 encoding caveat above. The audit JSON does not associate attachments or ticket metadata with a transaction, so those report entries have a null transaction ID and URL rather than an inferred link.
 
+For RT 4.4 (REST 1.0) versus RT 5 (REST 2.0), an RT4 attachment count exactly one lower than RT5 is treated as an expected metadata difference and does not appear in the ticket metadata differences. Attachments are still compared individually, so any specific attachment present on only one side remains reported.
+
 ## Report Contents
 
 The JSON report includes queue details and a ticket entry for each matching ticket. Each ticket contains its ID, subject, creation time, last-updated time, attachment count and attachment records, plus reply/comment transaction records. Attachment records include the attachment creation/add time when RT provides it.

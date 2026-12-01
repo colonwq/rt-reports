@@ -469,10 +469,31 @@ def compare_reports(
     differing_attachment_content: list[dict[str, Any]] = []
     differing_ticket_metadata: list[dict[str, Any]] = []
     differing_messages: list[dict[str, Any]] = []
+    left_server = str(left.get("server") or "").rstrip("/").casefold()
+    right_server = str(right.get("server") or "").rstrip("/").casefold()
+    rt4_rt5_comparison = (
+        left_server.endswith("/rest/1.0") and right_server.endswith("/rest/2.0")
+    ) or (
+        left_server.endswith("/rest/2.0") and right_server.endswith("/rest/1.0")
+    )
 
     for left_ticket, right_ticket in pairs:
         left_ticket, right_ticket = filter_ticket_changes(left_ticket, right_ticket)
         metadata_diff = compare_ticket_metadata(left_ticket, right_ticket)
+        if metadata_diff and rt4_rt5_comparison:
+            differences = metadata_diff["differences"]
+            attachment_counts = differences.get("attachment_count")
+            if attachment_counts:
+                left_count = attachment_counts["left"]
+                right_count = attachment_counts["right"]
+                left_is_rt4 = left_server.endswith("/rest/1.0")
+                rt4_count, rt5_count = (
+                    (left_count, right_count) if left_is_rt4 else (right_count, left_count)
+                )
+                if rt5_count - rt4_count == 1:
+                    del differences["attachment_count"]
+            if not differences:
+                metadata_diff = None
         if metadata_diff:
             differing_ticket_metadata.append(metadata_diff)
         attachment_report, content_report = compare_attachment_reports(left_ticket, right_ticket)
@@ -515,6 +536,7 @@ def compare_reports(
             "ticket_matching": "Ticket IDs are matched first. If IDs differ, a unique normalized subject plus creation timestamp is used as fallback.",
             "creation_time_matching": "Creation timestamps with an explicit timezone are compared as instants; timezone-naive timestamps are interpreted as America/Chicago local time before comparison.",
             "change_cutoff": "Per-ticket attachments and reply/comment updates later than the other report's last_updated time are excluded from comparison.",
+            "attachment_count_tolerance": "For RT 4.4 (REST 1.0) versus RT 5 (REST 2.0), RT4 having exactly one fewer attachment is treated as an expected count difference.",
             "attachment_matching": "Attachments are matched by MD5 first, then normalized filename and size to identify changed content, then by ID when hashes and metadata are unavailable.",
             "message_matching": "Reply/comment messages are paired by type and creation timestamp; matching content MD5s are compared. RT 4.4 attachment byte encoding may cause checksum differences.",
             "direction": "from_right means present only in the left input report; from_left means present only in the right input report.",
