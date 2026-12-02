@@ -385,6 +385,7 @@ def remove_last_attachment_line(content: bytes) -> bytes:
 
     # Remove trailing 0x0A (\n) byte(s) from the resulting content
     while updated.endswith(b"\x0a"):
+        print(f"Removing trailing LF from content of length {len(updated)}", file=sys.stderr)
         updated = updated[:-1]
 
     return updated
