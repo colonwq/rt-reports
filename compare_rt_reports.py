@@ -310,6 +310,12 @@ def chicago_to_utc_iso(timestamp_str: str, fmt: str = "%Y-%m-%d %H:%M:%S") -> st
     utc_dt = aware_chicago.astimezone(timezone.utc)
     return utc_dt.strftime("%Y-%m-%d %H:%M:%SZ")
 
+def format_iso_z(timestamp_str: str) -> str:
+    """Replace the space separator with 'T' and append 'Z' without time zone conversion."""
+    if timestamp_str.endswith("Z"):
+        return timestamp_str
+    return f"{timestamp_str.replace(' ', 'T', 1)}Z"
+
 def attachment_report_fields(attachment: dict[str, Any]) -> dict[str, Any]:
     """Select comparable and displayable fields from an attachment record.
 
@@ -323,7 +329,8 @@ def attachment_report_fields(attachment: dict[str, Any]) -> dict[str, Any]:
         "id": attachment.get("id"),
         "type": attachment.get("content_type", attachment.get("type")),
         "name": attachment.get("filename", attachment.get("FileName")),
-        "created": chicago_to_utc_iso(attachment.get("created")),
+        "created": format_iso_z(attachment.get("created")),
+        #"created": chicago_to_utc_iso(attachment.get("created")),
         #"created": attachment.get("created"),
         #left_created_utc = parse_creation_timestamp(left_created)
         "size_bytes": attachment.get("size_bytes"),
