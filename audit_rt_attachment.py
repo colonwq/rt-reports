@@ -68,7 +68,8 @@ def fetch_rt4(
             return None
         filename = safe_filename(filename_value, f"file_{attachment_id}")
         response = client.request_bytes("attachment/" + encoded_id + "/content")
-        return filename, rt4.extract_attachment_bytes(response)
+        content = rt4.extract_attachment_bytes(response)
+        return filename, rt4.remove_last_attachment_line(content)
     except rt4.RTError as exc:
         direct_error = exc
 
@@ -82,7 +83,8 @@ def fetch_rt4(
             return None
         filename = safe_filename(filename_value, f"file_{attachment_id}")
         response = client.request_bytes(attachment_path + "/content")
-        return filename, rt4.extract_attachment_bytes(response)
+        content = rt4.extract_attachment_bytes(response)
+        return filename, rt4.remove_last_attachment_line(content)
 
     raise rt4.RTError(
         f"Could not fetch RT4 attachment {attachment_id} directly ({direct_error}); "
