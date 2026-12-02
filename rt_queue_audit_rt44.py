@@ -371,8 +371,25 @@ def extract_attachment_bytes(response: bytes) -> bytes:
         raise RTError("Attachment content response was incomplete")
     return content
 
-
 def remove_last_attachment_line(content: bytes) -> bytes:
+    """Remove the last line from byte content and strip trailing 0x0A (LF) bytes."""
+    if not content:
+        return b""
+
+    # Preserve line endings (\n or \r\n) by splitting while keeping line breaks
+    lines = content.splitlines(keepends=True)
+    if len(lines) <= 1:
+        updated = b""
+    else:
+        updated = b"".join(lines[:-1])
+
+    # Remove trailing 0x0A (\n) byte(s) from the resulting content
+    while updated.endswith(b"\x0a"):
+        updated = updated[:-1]
+
+    return updated
+
+def remove_last_attachment_line2(content: bytes) -> bytes:
     """Remove the last line from byte content and return the remaining bytes."""
     if not content:
         return b""
@@ -383,6 +400,7 @@ def remove_last_attachment_line(content: bytes) -> bytes:
         return b""
 
     return b"".join(lines[:-1])
+
 def resolve_queue(client: RTClient, queue_arg: str) -> tuple[str, str | None]:
     """Resolve a numeric queue ID or retain a queue name for REST1.0 search.
 
