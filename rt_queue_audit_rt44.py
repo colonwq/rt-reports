@@ -372,24 +372,17 @@ def extract_attachment_bytes(response: bytes) -> bytes:
     return content
 
 
-def remove_last_attachment_line(content: bytes) -> bytes:
-    """Drop the final non-empty line and any trailing blank lines from an RT4 body.
+def remove_last_attachment_line(content: str) -> str:
+    """Remove the last line from content and return the remaining text."""
+    if not content:
+        return ""
 
-    Args:
-        content: Attachment bytes after the REST1.0 response preamble.
+    # Preserve line endings (\n or \r\n) by splitting while keeping line breaks
+    lines = content.splitlines(keepends=True)
+    if len(lines) <= 1:
+        return ""
 
-    Returns:
-        Attachment bytes through the previous line ending, or empty bytes if no
-        previous line exists.
-    """
-    trimmed = content.rstrip(b"\r\n")
-    if not trimmed:
-        return b""
-    separator = max(trimmed.rfind(b"\n"), trimmed.rfind(b"\r"))
-    if separator < 0:
-        return b""
-    return trimmed[:separator + 1]
-
+    return "".join(lines[:-1])
 
 def resolve_queue(client: RTClient, queue_arg: str) -> tuple[str, str | None]:
     """Resolve a numeric queue ID or retain a queue name for REST1.0 search.
