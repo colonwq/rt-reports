@@ -308,7 +308,7 @@ def chicago_to_utc_iso(timestamp_str: str, fmt: str = "%Y-%m-%d %H:%M:%S") -> st
     naive_dt = datetime.strptime(timestamp_str, fmt)
     aware_chicago = naive_dt.replace(tzinfo=chicago_tz)
     utc_dt = aware_chicago.astimezone(timezone.utc)
-    return utc_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+    return utc_dt.strftime("%Y-%m-%d %H:%M:%SZ")
 
 def attachment_report_fields(attachment: dict[str, Any]) -> dict[str, Any]:
     """Select comparable and displayable fields from an attachment record.
