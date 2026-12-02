@@ -53,6 +53,4 @@ def is_file_upload_attachment(transaction_type: Any, creator: Any, filename: Any
     transaction_type = str(transaction_type or "").strip().casefold()
     if transaction_type not in FILE_ATTACHMENT_TRANSACTION_TYPES:
         return False
-    if not is_user_creator(creator):
-        return False
     return bool(str(filename or "").strip())
