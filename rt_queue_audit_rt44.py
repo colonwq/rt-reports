@@ -344,8 +344,8 @@ def clean_attachment_filename(
     if not match or transaction is None:
         return filename
     transaction_id_match = re.search(r"(\d+)$", str(transaction.get("id", "")))
-    if transaction_id_match and transaction_id_match.group(1) == match.group(1):
-        return match.group(0).replace(":", "_")
+    #if transaction_id_match and transaction_id_match.group(1) == match.group(1):
+    #    return match.group(0).replace(":", "_")
     return filename
 
 
