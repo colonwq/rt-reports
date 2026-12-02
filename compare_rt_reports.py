@@ -299,6 +299,13 @@ def attachment_content_unavailable(attachment: dict[str, Any]) -> bool:
     """
     return normalized(attachment.get("error")) == "attachment content was not available"
 
+def chicago_to_utc_iso(timestamp_str: str, fmt: str = "%Y-%m-%d %H:%M:%S") -> str:
+    """Convert a Chicago local timestamp string to a UTC ISO-8601 string ('Z')."""
+    chicago_tz = ZoneInfo("America/Chicago")
+    naive_dt = datetime.strptime(timestamp_str, fmt)
+    aware_chicago = naive_dt.replace(tzinfo=chicago_tz)
+    utc_dt = aware_chicago.astimezone(timezone.utc)
+    return utc_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 def attachment_report_fields(attachment: dict[str, Any]) -> dict[str, Any]:
     """Select comparable and displayable fields from an attachment record.
@@ -313,7 +320,7 @@ def attachment_report_fields(attachment: dict[str, Any]) -> dict[str, Any]:
         "id": attachment.get("id"),
         "type": attachment.get("content_type", attachment.get("type")),
         "name": attachment.get("filename", attachment.get("FileName")),
-        "created": attachment.get("created").astimezone(timezone.utc),
+        "created": chicago_to_utc_iso(attachment.get("created")),
         #"created": attachment.get("created"),
         #left_created_utc = parse_creation_timestamp(left_created)
         "size_bytes": attachment.get("size_bytes"),
