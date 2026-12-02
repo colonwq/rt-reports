@@ -301,6 +301,9 @@ def attachment_content_unavailable(attachment: dict[str, Any]) -> bool:
 
 def chicago_to_utc_iso(timestamp_str: str, fmt: str = "%Y-%m-%d %H:%M:%S") -> str:
     """Convert a Chicago local timestamp string to a UTC ISO-8601 string ('Z')."""
+    if timestamp_str.endswith("Z"):
+        return timestamp_str
+    
     chicago_tz = ZoneInfo("America/Chicago")
     naive_dt = datetime.strptime(timestamp_str, fmt)
     aware_chicago = naive_dt.replace(tzinfo=chicago_tz)
