@@ -15,6 +15,17 @@ from rt_attachment_rules import IGNORED_ATTACHMENT_MD5S, is_ignored_attachment_m
 
 
 def load_report(path: Path) -> dict[str, Any]:
+    """Read and validate one generated RT queue audit JSON report.
+
+    Args:
+        path: Path to the JSON report.
+
+    Returns:
+        Parsed report dictionary containing a tickets list.
+
+    Raises:
+        ValueError: If the file cannot be decoded or has an invalid report shape.
+    """
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
@@ -28,21 +39,57 @@ def load_report(path: Path) -> dict[str, Any]:
 
 
 def normalized(value: Any) -> str:
+    """Convert a value to stripped, case-folded text for matching.
+
+    Args:
+        value: Value to normalize.
+
+    Returns:
+        Empty text for false-like values, otherwise normalized string text.
+    """
     return str(value or "").strip().casefold()
 
 
 def second_sunday(year: int, month: int) -> int:
+    """Return the calendar day number of a month's second Sunday.
+
+    Args:
+        year: Four-digit calendar year.
+        month: Calendar month number from 1 to 12.
+
+    Returns:
+        Day of month on which the second Sunday falls.
+    """
     first_day = datetime(year, month, 1).weekday()
     first_sunday = 1 + (6 - first_day) % 7
     return first_sunday + 7
 
 
 def first_sunday(year: int, month: int) -> int:
+    """Return the calendar day number of a month's first Sunday.
+
+    Args:
+        year: Four-digit calendar year.
+        month: Calendar month number from 1 to 12.
+
+    Returns:
+        Day of month on which the first Sunday falls.
+    """
     first_day = datetime(year, month, 1).weekday()
     return 1 + (6 - first_day) % 7
 
 
 def parse_creation_timestamp(value: Any) -> datetime | None:
+    """Parse an RT timestamp and normalize it to UTC.
+
+    Naive timestamps are interpreted in America/Chicago for RT4 compatibility.
+
+    Args:
+        value: Timestamp string from an RT report.
+
+    Returns:
+        UTC-aware datetime, or ``None`` when the value is absent or invalid.
+    """
     text = str(value or "").strip()
     if not text:
         return None
@@ -65,11 +112,28 @@ def parse_creation_timestamp(value: Any) -> datetime | None:
 
 
 def creation_timestamp_key(value: Any) -> str:
+    """Build a stable comparison key for a creation timestamp.
+
+    Args:
+        value: Timestamp string from an RT report.
+
+    Returns:
+        UTC ISO timestamp when parseable, otherwise normalized source text.
+    """
     parsed = parse_creation_timestamp(value)
     return parsed.isoformat() if parsed else normalized(value)
 
 
 def change_is_after_cutoff(change: dict[str, Any], cutoff: Any) -> bool:
+    """Check whether a timestamped change occurred after an RT cutoff.
+
+    Args:
+        change: Attachment or transaction record containing ``created``.
+        cutoff: Other system's ticket last-updated timestamp.
+
+    Returns:
+        ``True`` only when both timestamps parse and change is later.
+    """
     change_time = parse_creation_timestamp(change.get("created"))
     cutoff_time = parse_creation_timestamp(cutoff)
     return change_time is not None and cutoff_time is not None and change_time > cutoff_time
@@ -79,6 +143,15 @@ def filter_ticket_changes(
     left_ticket: dict[str, Any],
     right_ticket: dict[str, Any],
 ) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Copy tickets while excluding changes made after the opposite-side cutoff.
+
+    Args:
+        left_ticket: Ticket record from the left report.
+        right_ticket: Ticket record from the right report.
+
+    Returns:
+        Filtered ticket copies with recalculated attachment counts.
+    """
     left_cutoff = right_ticket.get("last_updated")
     right_cutoff = left_ticket.get("last_updated")
     left_filtered = dict(left_ticket)
@@ -106,6 +179,14 @@ def filter_ticket_changes(
 
 
 def ticket_fallback_key(ticket: dict[str, Any]) -> tuple[str, str] | None:
+    """Build subject/creation-time key for cross-system fallback ticket matching.
+
+    Args:
+        ticket: Ticket report record.
+
+    Returns:
+        Normalized subject and UTC creation key, or ``None`` if either is absent.
+    """
     subject = normalized(ticket.get("subject"))
     created = creation_timestamp_key(ticket.get("created"))
     if not subject or not created:
@@ -117,6 +198,15 @@ def pair_tickets(
     left_tickets: list[dict[str, Any]],
     right_tickets: list[dict[str, Any]],
 ) -> tuple[list[tuple[dict[str, Any], dict[str, Any]]], list[dict[str, Any]], list[dict[str, Any]]]:
+    """Pair tickets by ID, then by a unique subject and creation-time key.
+
+    Args:
+        left_tickets: Ticket records from the first report.
+        right_tickets: Ticket records from the second report.
+
+    Returns:
+        Matched pairs, left-only tickets, and right-only tickets.
+    """
     right_by_id = {str(ticket["id"]): ticket for ticket in right_tickets}
     unmatched_left = list(left_tickets)
     unmatched_right = list(right_tickets)
@@ -163,6 +253,14 @@ def pair_tickets(
 
 
 def attachment_identity(attachment: dict[str, Any]) -> tuple[str, ...]:
+    """Build the strongest available identity key for an attachment.
+
+    Args:
+        attachment: Attachment metadata record.
+
+    Returns:
+        MD5-based, filename/size-based, ID-based, or unknown identity tuple.
+    """
     checksum = normalized(attachment.get("md5"))
     if checksum:
         return ("md5", checksum)
@@ -175,6 +273,14 @@ def attachment_identity(attachment: dict[str, Any]) -> tuple[str, ...]:
 
 
 def attachment_fallback_key(attachment: dict[str, Any]) -> tuple[str, str] | None:
+    """Build the filename/size fallback key used to pair changed attachments.
+
+    Args:
+        attachment: Attachment metadata record.
+
+    Returns:
+        Normalized filename and size key, or ``None`` when both are unavailable.
+    """
     filename = normalized(attachment.get("filename"))
     size = attachment.get("size_bytes")
     if not filename and size is None:
@@ -183,10 +289,26 @@ def attachment_fallback_key(attachment: dict[str, Any]) -> tuple[str, str] | Non
 
 
 def attachment_content_unavailable(attachment: dict[str, Any]) -> bool:
+    """Check whether RT explicitly reported unavailable attachment content.
+
+    Args:
+        attachment: Attachment metadata record.
+
+    Returns:
+        ``True`` when its error indicates content was unavailable.
+    """
     return normalized(attachment.get("error")) == "attachment content was not available"
 
 
 def attachment_report_fields(attachment: dict[str, Any]) -> dict[str, Any]:
+    """Select comparable and displayable fields from an attachment record.
+
+    Args:
+        attachment: Raw attachment metadata record.
+
+    Returns:
+        Normalized report fields for ID, type, name, created, size, and MD5.
+    """
     return {
         "id": attachment.get("id"),
         "type": attachment.get("content_type", attachment.get("type")),
@@ -201,6 +323,15 @@ def pair_attachments(
     left_items: list[dict[str, Any]],
     right_items: list[dict[str, Any]],
 ) -> tuple[list[tuple[dict[str, Any], dict[str, Any]]], list[dict[str, Any]], list[dict[str, Any]]]:
+    """Pair attachments by ID, then by filename and type/name.
+
+    Args:
+        left_items: Attachment records from the left ticket.
+        right_items: Attachment records from the right ticket.
+
+    Returns:
+        Matched pairs, left-only attachments, and right-only attachments.
+    """
     remaining_right = set(range(len(right_items)))
     pairs: list[tuple[dict[str, Any], dict[str, Any]]] = []
     missing_right: list[dict[str, Any]] = []
@@ -236,6 +367,14 @@ def pair_attachments(
 
 
 def ticket_attachment_items(ticket: dict[str, Any]) -> list[dict[str, Any]]:
+    """Return valid, non-ignored attachment records from a ticket.
+
+    Args:
+        ticket: Ticket report record.
+
+    Returns:
+        Dictionary attachment records excluding known system-message hashes.
+    """
     return [
         item for item in ticket.get("attachments", [])
         if isinstance(item, dict)
@@ -244,6 +383,14 @@ def ticket_attachment_items(ticket: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def ticket_attachment_count(ticket: dict[str, Any]) -> int:
+    """Calculate an effective attachment count excluding ignored MD5s.
+
+    Args:
+        ticket: Ticket report record.
+
+    Returns:
+        Count of eligible attachment records, or stored count if details are absent.
+    """
     attachments = ticket.get("attachments")
     if isinstance(attachments, list):
         return len(ticket_attachment_items(ticket))
@@ -255,6 +402,15 @@ def compare_ticket_metadata(
     left_ticket: dict[str, Any],
     right_ticket: dict[str, Any],
 ) -> dict[str, Any] | None:
+    """Compare ticket ID, title, creation instant, and effective attachment count.
+
+    Args:
+        left_ticket: Ticket record from the first report.
+        right_ticket: Ticket record from the second report.
+
+    Returns:
+        Structured metadata differences, or ``None`` if all fields agree.
+    """
     left_created = left_ticket.get("created")
     right_created = right_ticket.get("created")
     left_created_utc = parse_creation_timestamp(left_created)
@@ -292,6 +448,15 @@ def compare_attachment_reports(
     left_ticket: dict[str, Any],
     right_ticket: dict[str, Any],
 ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    """Compare attachment identity fields separately from size/checksum fields.
+
+    Args:
+        left_ticket: Filtered ticket record from the first report.
+        right_ticket: Filtered ticket record from the second report.
+
+    Returns:
+        Attachment metadata report and attachment content report, each optional.
+    """
     pairs, missing_right, missing_left = pair_attachments(
         ticket_attachment_items(left_ticket),
         ticket_attachment_items(right_ticket),
@@ -357,6 +522,15 @@ def compare_attachments(
     left_ticket: dict[str, Any],
     right_ticket: dict[str, Any],
 ) -> dict[str, Any] | None:
+    """Compare eligible attachment presence and checksums for two tickets.
+
+    Args:
+        left_ticket: Filtered ticket record from the first report.
+        right_ticket: Filtered ticket record from the second report.
+
+    Returns:
+        Detailed difference record, or ``None`` when attachments match.
+    """
     left_items = [
         item for item in ticket_attachment_items(left_ticket)
         if not attachment_content_unavailable(item)
@@ -411,6 +585,14 @@ def compare_attachments(
 
 
 def message_base_key(message: dict[str, Any]) -> tuple[str, str]:
+    """Build a message pairing key from type and normalized creation time.
+
+    Args:
+        message: Reply/comment transaction record.
+
+    Returns:
+        Normalized message type and timestamp key.
+    """
     return normalized(message.get("type")), creation_timestamp_key(message.get("created"))
 
 
@@ -418,6 +600,15 @@ def compare_messages(
     left_ticket: dict[str, Any],
     right_ticket: dict[str, Any],
 ) -> dict[str, Any] | None:
+    """Compare reply/comment transaction presence and content MD5s.
+
+    Args:
+        left_ticket: Filtered ticket record from the first report.
+        right_ticket: Filtered ticket record from the second report.
+
+    Returns:
+        Message differences, or ``None`` when the selected messages match.
+    """
     left_messages = [item for item in left_ticket.get("reply_comment_updates", []) if isinstance(item, dict)]
     right_messages = [item for item in right_ticket.get("reply_comment_updates", []) if isinstance(item, dict)]
     unused_right = set(range(len(right_messages)))
@@ -468,6 +659,16 @@ def compare_reports(
     right: dict[str, Any],
     forced_pairs: list[tuple[dict[str, Any], dict[str, Any]]] | None = None,
 ) -> dict[str, Any]:
+    """Compare two RT reports and assemble summary plus detailed differences.
+
+    Args:
+        left: First parsed RT audit report.
+        right: Second parsed RT audit report.
+        forced_pairs: Optional ticket pairs to compare regardless of matching keys.
+
+    Returns:
+        Aggregate comparison dictionary containing summaries and difference lists.
+    """
     if forced_pairs is None:
         pairs, missing_left, missing_right = pair_tickets(left["tickets"], right["tickets"])
     else:
@@ -554,6 +755,11 @@ def compare_reports(
 
 
 def parse_args() -> argparse.Namespace:
+    """Parse the input report paths and optional JSON output path.
+
+    Returns:
+        Parsed command-line arguments.
+    """
     parser = argparse.ArgumentParser(
         description="Compare two RT audit JSON reports for missing tickets, attachments, and differing messages."
     )
@@ -564,6 +770,14 @@ def parse_args() -> argparse.Namespace:
 
 
 def companion_report_paths(output: Path) -> dict[str, Path]:
+    """Derive the four focused report paths beside the aggregate output.
+
+    Args:
+        output: Aggregate comparison output path.
+
+    Returns:
+        Mapping of report category names to output paths.
+    """
     reports = (
         "missing_tickets",
         "ticket_metadata_differences",
@@ -574,6 +788,14 @@ def companion_report_paths(output: Path) -> dict[str, Path]:
 
 
 def missing_ticket_report(result: dict[str, Any]) -> list[dict[str, Any]]:
+    """Flatten directional missing-ticket groups into report entries.
+
+    Args:
+        result: Aggregate comparison result.
+
+    Returns:
+        Entries identifying each missing ticket and the side containing it.
+    """
     entries: list[dict[str, Any]] = []
     for direction, tickets in result["missing_tickets"].items():
         present_in = "left" if direction == "from_right" else "right"
@@ -592,6 +814,12 @@ def missing_ticket_report(result: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def write_companion_reports(output: Path, result: dict[str, Any]) -> None:
+    """Write categorized missing-ticket and difference JSON files.
+
+    Args:
+        output: Aggregate comparison output path used to derive companion names.
+        result: Aggregate comparison result dictionary.
+    """
     report_items = {
         "missing_tickets": missing_ticket_report(result),
         "ticket_metadata_differences": result["ticket_metadata_differences"],
@@ -604,6 +832,11 @@ def write_companion_reports(output: Path, result: dict[str, Any]) -> None:
 
 
 def main() -> int:
+    """Load two audit reports, compare them, and write configured outputs.
+
+    Returns:
+        Process exit status: zero on success, two on handled input/output errors.
+    """
     args = parse_args()
     try:
         left = load_report(args.left)

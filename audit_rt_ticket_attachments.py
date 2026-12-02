@@ -15,6 +15,24 @@ from rt_auth import load_auth
 
 
 def safe_filename(value: Any, fallback_number: int) -> str:
+    """Sanitize a filename or generate a numbered fallback.
+
+    Args:
+        value: Filename supplied by RT.
+        fallback_number: Number used for a missing filename.
+
+    Returns:
+        Safe basename suitable for the output directory.
+    """
+    """Sanitize an attachment filename and provide a numbered fallback.
+
+    Args:
+        value: Filename supplied by RT, possibly empty or path-qualified.
+        fallback_number: Number used to form ``file_NNN`` when no name exists.
+
+    Returns:
+        A safe single-component filename.
+    """
     name = str(value or "").replace("\\", "/").rsplit("/", 1)[-1]
     name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", name).strip(" .")
     if not name or name in {".", ".."}:
@@ -29,6 +47,26 @@ def write_ticket_attachments(
     contents: dict[str, bytes],
     destination: Path,
 ) -> tuple[list[Path], list[str]]:
+    """Write available ticket attachments and list IDs with unavailable content.
+
+    Args:
+        attachments: Eligible RT attachment metadata records.
+        contents: Attachment bytes indexed by ID.
+        destination: Side-specific output directory.
+
+    Returns:
+        Written paths and attachment IDs that could not be written.
+    """
+    """Write retrievable attachment bytes into a side-specific output directory.
+
+    Args:
+        attachments: RT attachment metadata records to export.
+        contents: Map from attachment ID to downloaded bytes.
+        destination: Directory in which files are created.
+
+    Returns:
+        Paths written and attachment IDs whose content was unavailable.
+    """
     destination.mkdir(parents=True, exist_ok=True)
     written: list[Path] = []
     unavailable: list[str] = []
@@ -62,6 +100,16 @@ def write_ticket_attachments(
 
 
 def parse_args() -> argparse.Namespace:
+    """Parse ticket IDs, auth-file, destination, and network options.
+
+    Returns:
+        Parsed CLI arguments for the ticket-wide attachment exporter.
+    """
+    """Parse command-line options for the ticket attachment exporter.
+
+    Returns:
+        Parsed ticket IDs, authentication, output, and connection options.
+    """
     parser = argparse.ArgumentParser(
         description="Download every attachment from one ticket on RT4 and RT5."
     )
@@ -87,6 +135,16 @@ def parse_args() -> argparse.Namespace:
 
 
 def main() -> int:
+    """Download eligible attachments for one ticket from both RT systems.
+
+    Returns:
+        Process exit status: zero on success, two for invalid IDs, one on errors.
+    """
+    """Fetch both tickets' attachments and write side-by-side file trees.
+
+    Returns:
+        Process exit status: zero on success, nonzero on validation or RT errors.
+    """
     args = parse_args()
     rt4_ticket_id = args.rt4_ticket_id or args.ticket_id
     rt5_ticket_id = args.rt5_ticket_id or args.ticket_id

@@ -24,6 +24,16 @@ class JSONReportWriter:
         output_path: Path | None = None,
         resume: bool = False,
     ) -> None:
+        """Initialize an incremental JSON writer and optionally restore a checkpoint.
+
+        Args:
+            stream: Binary stream receiving the report JSON.
+            server: Server/API URL written into the report and checkpoint.
+            checksum_notes: Explanatory checksum metadata for the report footer.
+            state_path: Optional checkpoint JSON path.
+            output_path: Optional report path used to validate resume state.
+            resume: Whether to restore the previous output position and counters.
+        """
         self.stream = stream
         self.server = server
         self.notes = checksum_notes
@@ -48,6 +58,11 @@ class JSONReportWriter:
             self._save_checkpoint()
 
     def _restore_checkpoint(self) -> None:
+        """Validate saved state and truncate the report to its last checkpoint.
+
+        Raises:
+            ReportWriterError: If state is missing, incompatible, or inconsistent.
+        """
         if self.state_path is None or self.output_path is None:
             raise ReportWriterError("Resume requires an output file and a state file")
         try:
@@ -78,9 +93,15 @@ class JSONReportWriter:
         self.stream.flush()
 
     def _write(self, text: str) -> None:
+        """Encode text as UTF-8 and append it to the report stream.
+
+        Args:
+            text: JSON fragment to write.
+        """
         self.stream.write(text.encode("utf-8"))
 
     def _save_checkpoint(self) -> None:
+        """Atomically persist the current report offset and counters."""
         if self.state_path is None:
             return
         self.stream.flush()
@@ -117,12 +138,28 @@ class JSONReportWriter:
                 os.unlink(temp_name)
 
     def set_queue(self, queue: dict[str, Any]) -> None:
+        """Record queue metadata and checkpoint the report state.
+
+        Args:
+            queue: Queue ID/name object to include in report metadata.
+
+        Raises:
+            ReportWriterError: If resumed state belongs to another queue.
+        """
         if self.resuming and self.queue is not None and self.queue != queue:
             raise ReportWriterError("Resume state is for a different queue")
         self.queue = queue
         self._save_checkpoint()
 
     def should_skip_ticket(self, ticket_id: str) -> bool:
+        """Check whether a ticket was already written before a resume point.
+
+        Args:
+            ticket_id: Candidate ticket ID.
+
+        Returns:
+            ``True`` when the ID is at or before the checkpoint's last ticket.
+        """
         if self.last_ticket_id is None:
             return False
         try:
@@ -131,6 +168,14 @@ class JSONReportWriter:
             return ticket_id == self.last_ticket_id
 
     def write_ticket(self, ticket: dict[str, Any]) -> None:
+        """Append a ticket record, update totals, and save a checkpoint.
+
+        Args:
+            ticket: Ticket report object containing its ID and audit records.
+
+        Raises:
+            ReportWriterError: If the writer is closed or the ticket has no ID.
+        """
         if self.closed:
             raise ReportWriterError("Cannot write to a closed report")
         ticket_id = ticket.get("id")
@@ -153,6 +198,11 @@ class JSONReportWriter:
         self._save_checkpoint()
 
     def close(self, error: str | None = None) -> None:
+        """Write report totals and completion status, then close logically.
+
+        Args:
+            error: Optional failure description; when supplied, marks the report incomplete.
+        """
         if self.closed:
             return
         self._write("\n  ],\n")

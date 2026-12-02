@@ -41,6 +41,16 @@ class RTClient:
         insecure: bool,
         debug: bool = False,
     ) -> None:
+        """Configure and authenticate an RT REST1.0 client.
+
+        Args:
+            server: RT host or base URL.
+            username: RT login name.
+            password: Plain-text RT password.
+            timeout: Request timeout in seconds.
+            insecure: Whether to disable HTTPS certificate verification.
+            debug: Whether to log request paths and response statuses.
+        """
         if "://" not in server:
             server = "https://" + server
         parsed = urlsplit(server.rstrip("/"))
@@ -60,11 +70,24 @@ class RTClient:
         self.login(username, password)
 
     def login(self, username: str, password: str) -> None:
+        """Start a REST1.0 session using RT's form-based login.
+
+        Args:
+            username: RT login name.
+            password: Plain-text RT password.
+        """
         # REST 1.0 uses an RT session cookie, not HTTP Basic authentication.
         self.log_debug("POST", "", "starting REST 1.0 login; credentials omitted")
         self.request_bytes("", form={"user": username, "pass": password})
 
     def log_debug(self, method: str, path: str, message: str) -> None:
+        """Write a diagnostic line to standard error when debugging is enabled.
+
+        Args:
+            method: HTTP method or diagnostic category.
+            path: Endpoint or logical resource path.
+            message: Diagnostic details to display.
+        """
         if self.debug:
             endpoint = "/" + path.lstrip("/")
             print(f"DEBUG {method} {endpoint}: {message}", file=sys.stderr)
@@ -75,6 +98,19 @@ class RTClient:
         params: dict[str, str] | None = None,
         form: dict[str, str] | None = None,
     ) -> bytes:
+        """Send a REST1.0 request and return its response bytes.
+
+        Args:
+            path: Endpoint path relative to the REST1.0 base URL.
+            params: Optional URL query parameters.
+            form: Optional form fields sent as a POST body.
+
+        Returns:
+            Raw response body bytes.
+
+        Raises:
+            RTError: If the HTTP request or RT status indicates failure.
+        """
         url = self.api_base + "/" + path.lstrip("/")
         if params:
             url += "?" + urlencode(params)
@@ -113,10 +149,27 @@ class RTClient:
         return payload
 
     def get_text(self, path: str, params: dict[str, str] | None = None) -> str:
+        """Fetch a REST1.0 endpoint and decode its body as UTF-8 text.
+
+        Args:
+            path: Endpoint path relative to the REST1.0 base URL.
+            params: Optional URL query parameters.
+
+        Returns:
+            Response text decoded with replacement for invalid UTF-8 bytes.
+        """
         return self.request_bytes(path, params).decode("utf-8", errors="replace")
 
 
 def parse_fields(text: str) -> dict[str, str]:
+    """Parse REST1.0 key/value output, including indented continuation lines.
+
+    Args:
+        text: Text response from an RT REST1.0 endpoint.
+
+    Returns:
+        Mapping of field names to combined string values.
+    """
     fields: dict[str, str] = {}
     current_key: str | None = None
     for line in text.splitlines():
@@ -140,6 +193,14 @@ def parse_fields(text: str) -> dict[str, str]:
 
 
 def md5_hex(data: bytes) -> str | None:
+    """Return the lowercase MD5 hex digest of bytes when available.
+
+    Args:
+        data: Bytes to hash.
+
+    Returns:
+        32-character lowercase digest, or ``None`` if hashing fails.
+    """
     try:
         return hashlib.md5(data).hexdigest()
     except (ValueError, TypeError):
@@ -147,11 +208,27 @@ def md5_hex(data: bytes) -> str | None:
 
 
 def ticket_ids(search_response: str) -> list[str]:
+    """Extract unique ticket IDs from a REST1.0 ticket search response.
+
+    Args:
+        search_response: Text body containing ticket resource references.
+
+    Returns:
+        Ticket IDs in their original response order.
+    """
     found = re.findall(r"\bticket/(\d+)\b", search_response)
     return list(dict.fromkeys(found))
 
 
 def attachment_ids(response: str) -> list[str]:
+    """Extract unique attachment IDs from legacy attachment-list formats.
+
+    Args:
+        response: Text body returned by the REST1.0 ticket attachment endpoint.
+
+    Returns:
+        Attachment IDs in their original response order.
+    """
     found: list[str] = []
     patterns = (
         r"(?m)^\s*(?:id:\s*)?(?:attachment|attachments)/(\d+)\s*$",
@@ -164,11 +241,28 @@ def attachment_ids(response: str) -> list[str]:
 
 
 def history_records(response: str) -> list[dict[str, str]]:
+    """Split REST1.0 history output into parsed transaction records.
+
+    Args:
+        response: Text body returned by a ticket history endpoint.
+
+    Returns:
+        Parsed records that contain a transaction Type field.
+    """
     records = re.split(r"(?m)^--\s*$", response)
     return [parse_fields(record) for record in records if "Type:" in record]
 
 
 def ticket_history(client: RTClient, ticket_id: str) -> list[dict[str, str]]:
+    """Retrieve and parse all REST1.0 history transactions for a ticket.
+
+    Args:
+        client: Authenticated RT REST1.0 client.
+        ticket_id: Ticket ID whose history is requested.
+
+    Returns:
+        Parsed transaction dictionaries.
+    """
     response = client.get_text(
         "ticket/" + quote(ticket_id, safe="") + "/history",
         {"format": "l"},
@@ -183,6 +277,18 @@ def attachment_transaction(
     filename: str | None = None,
     client: RTClient | None = None,
 ) -> dict[str, str] | None:
+    """Find the RT4 history transaction that owns an attachment.
+
+    Args:
+        history: Parsed ticket history records.
+        attachment_id: Attachment ID to resolve.
+        transaction_id: Optional TransactionId from attachment details.
+        filename: Optional legacy filename containing a transaction ID prefix.
+        client: Optional client used to fetch a missing prefixed transaction directly.
+
+    Returns:
+        Matching transaction record, or ``None`` when ownership cannot be resolved.
+    """
     if transaction_id is not None:
         for item in history:
             match = re.search(r"(\d+)$", str(item.get("id", "")))
@@ -225,6 +331,15 @@ def clean_attachment_filename(
     filename: str | None,
     transaction: dict[str, str] | None,
 ) -> str | None:
+    """Normalize a verified RT4 legacy filename prefix without losing its IDs.
+
+    Args:
+        filename: Original attachment filename, possibly ``id:txn:name``.
+        transaction: Verified parent transaction record.
+
+    Returns:
+        Filename with a verified prefix's colons changed to underscores.
+    """
     match = re.match(r"^\d+:(\d+):(.+)$", str(filename or ""))
     if not match or transaction is None:
         return filename
@@ -235,7 +350,17 @@ def clean_attachment_filename(
 
 
 def extract_attachment_bytes(response: bytes) -> bytes:
-    """Remove the two REST 1.0 response preamble lines from /content."""
+    """Remove the two REST 1.0 response preamble lines from /content.
+
+    Args:
+        response: Complete raw response from the attachment content endpoint.
+
+    Returns:
+        Attachment body bytes after the two header lines.
+
+    Raises:
+        RTError: If the RT status/header preamble is incomplete or absent.
+    """
     if not response.startswith(b"RT/"):
         raise RTError("Attachment content response did not contain an RT status line")
     _, first_sep, remainder = response.partition(b"\n")
@@ -248,11 +373,37 @@ def extract_attachment_bytes(response: bytes) -> bytes:
 
 
 def remove_last_attachment_line(content: bytes) -> bytes:
-    lines = content.splitlines(keepends=True)
-    return b"".join(lines[:-1]) if lines else content
+    """Drop the final non-empty line and any trailing blank lines from an RT4 body.
+
+    Args:
+        content: Attachment bytes after the REST1.0 response preamble.
+
+    Returns:
+        Attachment bytes through the previous line ending, or empty bytes if no
+        previous line exists.
+    """
+    trimmed = content.rstrip(b"\r\n")
+    if not trimmed:
+        return b""
+    separator = max(trimmed.rfind(b"\n"), trimmed.rfind(b"\r"))
+    if separator < 0:
+        return b""
+    return trimmed[:separator + 1]
 
 
 def resolve_queue(client: RTClient, queue_arg: str) -> tuple[str, str | None]:
+    """Resolve a numeric queue ID or retain a queue name for REST1.0 search.
+
+    Args:
+        client: Authenticated RT REST1.0 client.
+        queue_arg: Queue name or numeric ID from the CLI.
+
+    Returns:
+        Resolved queue name and optional numeric ID.
+
+    Raises:
+        RTError: If a numeric queue ID cannot be loaded.
+    """
     if queue_arg.isdigit():
         fields = parse_fields(client.get_text("queue/" + quote(queue_arg, safe="")))
         name = fields.get("Name")
@@ -263,6 +414,15 @@ def resolve_queue(client: RTClient, queue_arg: str) -> tuple[str, str | None]:
 
 
 def list_ticket_ids(client: RTClient, queue_name: str) -> list[str]:
+    """Search REST1.0 for ticket IDs in a named queue.
+
+    Args:
+        client: Authenticated RT REST1.0 client.
+        queue_name: Queue name used in TicketSQL.
+
+    Returns:
+        Numeric ticket IDs sorted in ascending order.
+    """
     escaped_name = queue_name.replace("\\", "\\\\").replace("'", "\\'")
     response = client.get_text(
         "search/ticket",
@@ -277,6 +437,17 @@ def ticket_attachments(
     contents: dict[str, bytes] | None = None,
     history: list[dict[str, str]] | None = None,
 ) -> list[dict[str, Any]]:
+    """Collect named RT4 attachments and their content metadata/checksums.
+
+    Args:
+        client: Authenticated RT REST1.0 client.
+        ticket_id: Ticket ID to audit.
+        contents: Optional mutable map populated with retrieved bytes by attachment ID.
+        history: Optional previously fetched ticket history for transaction resolution.
+
+    Returns:
+        Named attachment records retained by the shared MD5 exclusions.
+    """
     history = history if history is not None else ticket_history(client, ticket_id)
 
     ticket_path = "ticket/" + quote(ticket_id, safe="")
@@ -358,6 +529,16 @@ def ticket_updates(
     ticket_id: str,
     history: list[dict[str, str]] | None = None,
 ) -> tuple[list[dict[str, Any]], str | None]:
+    """Collect user-authored RT4 correspondence/comments and content checksums.
+
+    Args:
+        client: Authenticated RT REST1.0 client.
+        ticket_id: Ticket ID to audit.
+        history: Optional previously fetched ticket history.
+
+    Returns:
+        Included update records and their aggregate content MD5, if complete.
+    """
     history = history if history is not None else ticket_history(client, ticket_id)
     updates: list[dict[str, Any]] = []
     content_by_id: dict[str, bytes] = {}
@@ -408,6 +589,14 @@ def build_report(
     writer: JSONReportWriter,
     limit: int | None = None,
 ) -> None:
+    """Audit queue tickets and stream each result through the report writer.
+
+    Args:
+        client: Authenticated RT REST1.0 client.
+        queue_arg: Queue name or ID supplied by the user.
+        writer: Incremental JSON report writer.
+        limit: Optional maximum total ticket count, including resumed records.
+    """
     print(f"Starting queue audit against {client.api_base}", file=sys.stderr)
     print(f"Resolving queue {queue_arg!r}...", file=sys.stderr)
     queue_name, queue_id = resolve_queue(client, queue_arg)
@@ -447,6 +636,11 @@ def build_report(
 
 
 def parse_args() -> argparse.Namespace:
+    """Parse RT4 queue audit command-line arguments.
+
+    Returns:
+        Parsed queue, authentication, report, and request options.
+    """
     parser = argparse.ArgumentParser(
         description="Report attachments and reply/comment checksums from an RT 4.4.3 queue."
     )
@@ -472,6 +666,11 @@ def parse_args() -> argparse.Namespace:
 
 
 def main() -> int:
+    """Run the RT4 queue audit and finalize its JSON report.
+
+    Returns:
+        Process exit status: zero on success, one on handled errors.
+    """
     args = parse_args()
     try:
         if args.limit is not None and args.limit < 1:

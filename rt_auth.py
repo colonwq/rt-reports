@@ -16,6 +16,18 @@ class AuthConfigError(ValueError):
 
 
 def load_auth(path: Path, system: str) -> dict[str, str]:
+    """Load and validate one RT system's credentials from a JSON file.
+
+    Args:
+        path: Path to the authentication JSON file.
+        system: Credential section to load, either ``rt4`` or ``rt5``.
+
+    Returns:
+        Validated credentials with the password or token Base64-decoded.
+
+    Raises:
+        AuthConfigError: If the file, section, or encoded credential is invalid.
+    """
     try:
         data: Any = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
@@ -46,6 +58,14 @@ def load_auth(path: Path, system: str) -> dict[str, str]:
 
 
 def redacted_url(value: str) -> str:
+    """Return a URL without user information, query parameters, or fragment.
+
+    Args:
+        value: Server URL or hostname to sanitize.
+
+    Returns:
+        URL containing only scheme, host, optional port, and path.
+    """
     candidate = value if "://" in value else "https://" + value
     parsed = urlsplit(candidate)
     host = parsed.hostname or "<invalid-host>"

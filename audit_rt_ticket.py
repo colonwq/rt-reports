@@ -22,6 +22,16 @@ def fetch_rt4_ticket(
     ticket_id: str,
     contents: dict[str, bytes],
 ) -> dict[str, Any] | None:
+    """Fetch one RT4 ticket's eligible attachments and user messages.
+
+    Args:
+        client: Authenticated RT REST1.0 client.
+        ticket_id: RT4 ticket ID.
+        contents: Mutable map populated with retrieved attachment bytes.
+
+    Returns:
+        Ticket audit record, or ``None`` if RT returns not found.
+    """
     try:
         fields = rt4.parse_fields(client.get_text(f"ticket/{quote(ticket_id, safe='')}/show"))
     except rt4.RTError as exc:
@@ -49,6 +59,16 @@ def fetch_rt5_ticket(
     ticket_id: str,
     contents: dict[str, bytes],
 ) -> dict[str, Any] | None:
+    """Fetch one RT5 ticket's eligible attachments and user messages.
+
+    Args:
+        client: Authenticated RT REST2 client.
+        ticket_id: RT5 ticket ID.
+        contents: Mutable map populated with retrieved attachment bytes.
+
+    Returns:
+        Ticket audit record, or ``None`` if RT returns not found.
+    """
     try:
         details = client.get_json("ticket/" + quote(ticket_id, safe=""))
     except rt5.RTError as exc:
@@ -74,6 +94,14 @@ def fetch_rt5_ticket(
 
 
 def safe_filename(value: Any) -> str | None:
+    """Sanitize an optional filename for safe filesystem use.
+
+    Args:
+        value: Filename or path-like value from RT.
+
+    Returns:
+        Safe basename, or ``None`` when the input has no usable name.
+    """
     name = str(value or "").replace("\\", "/").rsplit("/", 1)[-1]
     name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", name).strip(" .")
     if not name or name in {".", ".."}:
@@ -91,6 +119,19 @@ def write_missing_attachment_files(
     right_contents: dict[str, bytes],
     base_dir: Path,
 ) -> tuple[list[Path], list[dict[str, Any]]]:
+    """Write attachment bytes present on only one side of a ticket comparison.
+
+    Args:
+        ticket_id: Ticket ID used for the parent output directory.
+        left_ticket: RT4/left ticket record.
+        right_ticket: RT5/right ticket record.
+        left_contents: RT4 attachment bytes keyed by attachment ID.
+        right_contents: RT5 attachment bytes keyed by attachment ID.
+        base_dir: Directory alongside which ticket output is created.
+
+    Returns:
+        Written file paths and records for missing attachment content.
+    """
     left_ticket, right_ticket = compare_rt_reports.filter_ticket_changes(left_ticket, right_ticket)
     left_items = compare_rt_reports.ticket_attachment_items(left_ticket)
     right_items = compare_rt_reports.ticket_attachment_items(right_ticket)
@@ -138,6 +179,11 @@ def write_missing_attachment_files(
 
 
 def parse_args() -> argparse.Namespace:
+    """Parse ticket IDs, authentication, connection, and output options.
+
+    Returns:
+        Parsed command-line arguments for the direct ticket comparison.
+    """
     parser = argparse.ArgumentParser(
         description="Fetch and compare one ticket from RT 4.4.3 and RT 5.0.10."
     )
@@ -153,6 +199,11 @@ def parse_args() -> argparse.Namespace:
 
 
 def main() -> int:
+    """Fetch one ticket from each RT system, compare, and write the result.
+
+    Returns:
+        Process exit status: zero on success, one on handled failures.
+    """
     args = parse_args()
     rt4_ticket_id = args.rt4_ticket_id or args.ticket_id
     rt5_ticket_id = args.rt5_ticket_id or args.ticket_id

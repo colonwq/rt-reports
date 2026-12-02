@@ -20,6 +20,15 @@ from rt_attachment_rules import is_file_upload_attachment, is_ignored_attachment
 
 
 def safe_filename(value: Any, fallback_name: str) -> str:
+    """Sanitize an RT filename and substitute a fallback when it is empty.
+
+    Args:
+        value: Filename or path-like value returned by RT.
+        fallback_name: Safe filename to use if no basename is available.
+
+    Returns:
+        A safe single-component filename.
+    """
     name = str(value or "").replace("\\", "/").rsplit("/", 1)[-1]
     name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", name).strip(" .")
     if not name or name in {".", ".."}:
@@ -30,6 +39,15 @@ def safe_filename(value: Any, fallback_name: str) -> str:
 
 
 def fetch_rt5(client: rt5.RTClient, attachment_id: str) -> tuple[str, bytes] | None:
+    """Fetch one eligible named upload from RT5 by attachment ID.
+
+    Args:
+        client: Authenticated RT REST2 client.
+        attachment_id: RT5 attachment ID.
+
+    Returns:
+        Filename and raw content bytes, or ``None`` if it is not an eligible upload.
+    """
     response = client.get_json("attachment/" + quote(attachment_id, safe=""))
     if not isinstance(response, dict):
         raise rt5.RTError(f"Unexpected RT5 attachment response for ID {attachment_id}")
@@ -58,6 +76,19 @@ def fetch_rt4(
     attachment_id: str,
     ticket_id: str | None,
 ) -> tuple[str, bytes] | None:
+    """Fetch one named RT4 attachment, trying direct and ticket-scoped URLs.
+
+    Args:
+        client: Authenticated RT REST1.0 client.
+        attachment_id: RT4 attachment ID.
+        ticket_id: Optional parent ticket ID for ticket-scoped API fallback.
+
+    Returns:
+        Filename and extracted content bytes, or ``None`` for an ineligible attachment.
+
+    Raises:
+        rt4.RTError: If lookup fails and no supported fallback succeeds.
+    """
     encoded_id = quote(attachment_id, safe="")
     direct_error: rt4.RTError | None = None
     try:
@@ -93,14 +124,28 @@ def fetch_rt4(
 
 
 def ignored_system_message_sides(content4: bytes, content5: bytes) -> list[str]:
+    """Return systems whose attachment bytes match a known ignored MD5.
+
+    Args:
+        content4: Extracted RT4 attachment content.
+        content5: Decoded RT5 attachment content.
+
+    Returns:
+        Side labels (``RT4`` and/or ``RT5``) with ignored checksums.
+    """
     checksums = {
-        "RT4": hashlib.md5(rt4.remove_last_attachment_line(content4)).hexdigest(),
+        "RT4": hashlib.md5(content4).hexdigest(),
         "RT5": hashlib.md5(content5).hexdigest(),
     }
     return [side for side, checksum in checksums.items() if is_ignored_attachment_md5(checksum)]
 
 
 def parse_args() -> argparse.Namespace:
+    """Parse single-attachment or ticket-wide download options.
+
+    Returns:
+        Parsed attachment/ticket IDs, authentication, and output options.
+    """
     parser = argparse.ArgumentParser(
         description="Download one attachment or all attachments for a ticket from RT4 and RT5."
     )
@@ -130,6 +175,11 @@ def parse_args() -> argparse.Namespace:
 
 
 def main() -> int:
+    """Download one attachment or all eligible attachments for a ticket.
+
+    Returns:
+        Process exit status: zero on success, nonzero on validation or RT errors.
+    """
     args = parse_args()
     if args.attachment_id is None and args.ticket_id is None:
         print("Error: provide an attachment ID or --ticket-id", file=sys.stderr)

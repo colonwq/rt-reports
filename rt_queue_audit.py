@@ -32,6 +32,15 @@ class RTError(Exception):
 
 class RTClient:
     def __init__(self, server: str, token: str, timeout: int, insecure: bool, debug: bool = False) -> None:
+        """Configure an authenticated RT REST2 client.
+
+        Args:
+            server: RT host or base URL.
+            token: RT authentication token.
+            timeout: Request timeout in seconds.
+            insecure: Whether to disable HTTPS certificate verification.
+            debug: Whether to log request and audit diagnostics.
+        """
         if "://" not in server:
             server = "https://" + server
         parsed = urlsplit(server.rstrip("/"))
@@ -49,10 +58,26 @@ class RTClient:
         self.opener = build_opener(*handlers)
 
     def log_debug(self, method: str, path: str, message: str) -> None:
+        """Write a diagnostic line to standard error when debugging is enabled.
+
+        Args:
+            method: HTTP method or diagnostic category.
+            path: Endpoint or logical resource path.
+            message: Diagnostic details to display.
+        """
         if self.debug:
             print(f"DEBUG {method} {path}: {message}", file=sys.stderr)
 
     def get_json(self, path: str, params: dict[str, Any] | None = None) -> Any:
+        """Fetch and decode a JSON response from an RT REST2 endpoint.
+
+        Args:
+            path: Endpoint path relative to the REST2 base URL.
+            params: Optional query parameters.
+
+        Returns:
+            Decoded JSON response.
+        """
         url = self.api_base + "/" + path.lstrip("/")
         if params:
             url += "?" + urlencode(params, doseq=True)
@@ -60,6 +85,17 @@ class RTClient:
         return self._request_json(url)
 
     def _request_json(self, url: str) -> Any:
+        """Perform an authenticated JSON request to an absolute URL.
+
+        Args:
+            url: Absolute endpoint URL.
+
+        Returns:
+            Decoded JSON response.
+
+        Raises:
+            RTError: If the request fails or the response is invalid JSON.
+        """
         request = Request(
             url,
             headers={
@@ -100,6 +136,15 @@ class RTClient:
         path: str,
         params: dict[str, Any] | None = None,
     ) -> list[dict[str, Any]]:
+        """Collect every page of an RT collection into a list.
+
+        Args:
+            path: Collection endpoint path.
+            params: Optional query parameters applied to each page.
+
+        Returns:
+            Dictionary items returned by the collection.
+        """
         return list(self.iter_collection(path, params))
 
     def iter_collection(
@@ -108,6 +153,16 @@ class RTClient:
         params: dict[str, Any] | None = None,
         item_limit: int | None = None,
     ) -> Any:
+        """Yield dictionary items from a paginated RT collection.
+
+        Args:
+            path: Collection endpoint path.
+            params: Optional query parameters applied to each page.
+            item_limit: Optional maximum number of items to yield.
+
+        Yields:
+            Dictionary items from the collection in server order.
+        """
         page = 1
         yielded = 0
         while True:
@@ -141,6 +196,14 @@ class RTClient:
 
 
 def md5_hex(data: bytes) -> str | None:
+    """Return the lowercase MD5 hex digest of bytes when available.
+
+    Args:
+        data: Bytes to hash.
+
+    Returns:
+        32-character lowercase digest, or ``None`` if hashing fails.
+    """
     try:
         return hashlib.md5(data).hexdigest()
     except (ValueError, TypeError):
@@ -148,16 +211,44 @@ def md5_hex(data: bytes) -> str | None:
 
 
 def value_id(value: Any) -> str | None:
+    """Normalize a scalar or RT resource object to its string ID.
+
+    Args:
+        value: ID value or object containing an ``id`` field.
+
+    Returns:
+        String ID, or ``None`` when the value has no ID.
+    """
     if isinstance(value, dict):
         value = value.get("id")
     return str(value) if value is not None else None
 
 
 def is_status_transaction(transaction_type: Any) -> bool:
+    """Check whether an RT transaction changes ticket status.
+
+    Args:
+        transaction_type: Transaction type from RT history.
+
+    Returns:
+        ``True`` when the type is Status, ignoring case and surrounding spaces.
+    """
     return str(transaction_type or "").strip().casefold() == "status"
 
 
 def load_queue(client: RTClient, queue: str) -> dict[str, Any]:
+    """Resolve an RT queue name or ID to its REST2 resource.
+
+    Args:
+        client: Authenticated RT REST2 client.
+        queue: Queue name or numeric ID.
+
+    Returns:
+        Queue resource dictionary.
+
+    Raises:
+        RTError: If RT does not return a queue ID.
+    """
     encoded_queue = quote(queue, safe="")
     result = client.get_json("queue/" + encoded_queue)
     if not isinstance(result, dict) or not result.get("id"):
@@ -166,6 +257,15 @@ def load_queue(client: RTClient, queue: str) -> dict[str, Any]:
 
 
 def ticket_history(client: RTClient, ticket_id: str) -> list[dict[str, Any]]:
+    """Retrieve all history transaction summaries for a ticket.
+
+    Args:
+        client: Authenticated RT REST2 client.
+        ticket_id: Ticket ID whose history is requested.
+
+    Returns:
+        History transaction dictionaries.
+    """
     return client.collection(f"ticket/{quote(ticket_id, safe='')}/history")
 
 
@@ -174,6 +274,16 @@ def ticket_updates(
     ticket_id: str,
     history: list[dict[str, Any]] | None = None,
 ) -> tuple[list[dict[str, Any]], str | None]:
+    """Collect user-authored correspondence/comments and their content checksums.
+
+    Args:
+        client: Authenticated RT REST2 client.
+        ticket_id: Ticket ID to audit.
+        history: Optional previously fetched ticket history.
+
+    Returns:
+        Included update records and their aggregate content MD5, if complete.
+    """
     history = history if history is not None else ticket_history(client, ticket_id)
     updates: list[dict[str, Any]] = []
     content_by_id: dict[str, bytes] = {}
@@ -242,6 +352,17 @@ def ticket_attachments(
     contents: dict[str, bytes] | None = None,
     history: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
+    """Collect named eligible file attachments and their metadata/checksums.
+
+    Args:
+        client: Authenticated RT REST2 client.
+        ticket_id: Ticket ID to audit.
+        contents: Optional mutable map populated with retrieved raw bytes by attachment ID.
+        history: Optional previously fetched history for transaction classification.
+
+    Returns:
+        Attachment report records retained by the shared filtering rules.
+    """
     history = history if history is not None else ticket_history(client, ticket_id)
     transactions = {
         str(value_id(entry)): entry
@@ -328,6 +449,14 @@ def build_report(
     writer: JSONReportWriter,
     limit: int | None = None,
 ) -> None:
+    """Audit tickets in a queue and stream each result to the report writer.
+
+    Args:
+        client: Authenticated RT REST2 client.
+        queue_arg: Queue name or ID supplied by the user.
+        writer: Incremental JSON report writer.
+        limit: Optional maximum total ticket count, including resumed records.
+    """
     print(f"Connecting to RT REST2 at {client.api_base}", file=sys.stderr)
     print(f"Resolving queue {queue_arg!r}...", file=sys.stderr)
     queue = load_queue(client, queue_arg)
@@ -385,6 +514,11 @@ def build_report(
 
 
 def parse_args() -> argparse.Namespace:
+    """Parse RT5 queue audit command-line arguments.
+
+    Returns:
+        Parsed queue, authentication, report, and request options.
+    """
     parser = argparse.ArgumentParser(
         description="Report attachments and reply/comment checksums for every ticket in an RT queue."
     )
@@ -409,6 +543,11 @@ def parse_args() -> argparse.Namespace:
 
 
 def main() -> int:
+    """Run the RT5 queue audit and finalize its JSON report.
+
+    Returns:
+        Process exit status: zero on success, one on handled errors.
+    """
     args = parse_args()
     try:
         if args.limit is not None and args.limit < 1:
