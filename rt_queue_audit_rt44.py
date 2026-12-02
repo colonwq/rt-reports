@@ -489,7 +489,7 @@ def ticket_attachments(
                 f"skipped unnamed RT4 attachment; transaction_id={transaction_id!r}, filename={filename!r}",
             )
             continue
-        filename = clean_attachment_filename(filename, transaction)
+        #filename = clean_attachment_filename(filename, transaction)
 
         size_bytes: int | None = None
         checksum: str | None = None
