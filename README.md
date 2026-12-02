@@ -159,7 +159,7 @@ Attachments present on only one side are also extracted beside the output file u
 
 ### Audit One Attachment
 
-`audit_rt_attachment.py` downloads the attachment ID from both systems using the credentials and endpoint URLs in the auth JSON file. It writes files only when each side identifies the attachment as a named upload on a Create, AddAttachment, user Correspond, or user Comment transaction:
+`audit_rt_attachment.py` downloads the attachment ID from both systems using the credentials and endpoint URLs in the auth JSON file. RT4 accepts any attachment with a non-empty filename; RT5 requires a named upload on a Create, AddAttachment, user Correspond, or user Comment transaction:
 
 ```bash
 python3 audit_rt_attachment.py 12345 --auth-file example-auth.json --output attachment-comparison
@@ -185,7 +185,7 @@ This writes `attachment-comparison/10209/left_content/` for RT4 and `attachment-
 
 ### Audit All Ticket Attachments
 
-`audit_rt_ticket_attachments.py` downloads every available named file upload on a Create, AddAttachment, user Correspond, or user Comment transaction for the supplied ticket ID from both systems. It excludes status/Set/email-record transactions and MIME wrappers or message body parts:
+`audit_rt_ticket_attachments.py` downloads every RT4 attachment with a non-empty filename, and on RT5 downloads named uploads on Create, AddAttachment, user Correspond, or user Comment transactions. Blank-name MIME wrappers/body parts are excluded on both systems; RT5 also excludes status/Set/email-record transactions:
 
 ```bash
 python3 audit_rt_ticket_attachments.py 12345 --auth-file example-auth.json --output attachment-comparison
@@ -203,7 +203,7 @@ Attachments with MD5 `4adaa64111b14cdc04cfe515ac7ce9b7`, `50a29513223c0678884f6b
 
 ## Report Contents
 
-The JSON report includes queue details and a ticket entry for each matching ticket. Each ticket contains its ID, subject, creation time, last-updated time, attachment count and attachment records, plus user-authored correspondence and comment records. Attachments are included only when they have a filename and belong to a Create, AddAttachment, Correspond, or Comment transaction. The transaction type and non-empty filename determine upload eligibility even when RT records an inbound email transaction's creator as the RT system. This excludes MIME message wrappers/body parts, status changes, Set transactions, and email-record transactions for sent notifications. Attachment records include the attachment creation/add time when RT provides it.
+The JSON report includes queue details and a ticket entry for each matching ticket. Each ticket contains its ID, subject, creation time, last-updated time, attachment count and attachment records, plus user-authored correspondence and comment records. RT4 attachments are included whenever their filename is non-empty. RT5 attachments are included when they have a filename and belong to a Create, AddAttachment, Correspond, or Comment transaction. This excludes blank-name MIME wrappers/body parts; RT5 also excludes status changes, Set transactions, and email-record transactions for sent notifications. Attachment records include the attachment creation/add time when RT provides it.
 
 When comparing systems, changes are considered only through the other system's ticket `last_updated` time. Reply/comment updates and attachments added after that time are excluded for missing-item checks, in both comparison directions. Attachment counts are computed from the attachments within that comparison window.
 

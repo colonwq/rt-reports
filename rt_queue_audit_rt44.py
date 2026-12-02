@@ -20,7 +20,7 @@ from urllib.parse import quote, urlencode, urlsplit
 from urllib.request import HTTPSHandler, HTTPCookieProcessor, Request, build_opener
 from rt_report_writer import JSONReportWriter
 from rt_auth import load_auth, redacted_url
-from rt_attachment_rules import is_file_upload_attachment, is_ignored_attachment_md5, is_user_message_transaction
+from rt_attachment_rules import is_ignored_attachment_md5, is_user_message_transaction
 
 
 API_SUFFIX = "/REST/1.0"
@@ -299,13 +299,11 @@ def ticket_attachments(
         if transaction_id is None and transaction is not None:
             transaction_id_match = re.search(r"(\d+)$", str(transaction.get("id", "")))
             transaction_id = transaction_id_match.group(1) if transaction_id_match else None
-        if transaction is None or not is_file_upload_attachment(
-            transaction.get("Type"), transaction.get("Creator"), filename
-        ):
+        if not str(filename or "").strip():
             client.log_debug(
                 "DATA",
                 f"ticket/{ticket_id}/attachment/{attachment_id}",
-                f"skipped non-upload/message attachment; transaction_id={transaction_id!r}, transaction_type={transaction.get('Type') if transaction else None!r}, filename={filename!r}",
+                f"skipped unnamed RT4 attachment; transaction_id={transaction_id!r}, filename={filename!r}",
             )
             continue
         filename = clean_attachment_filename(filename, transaction)
