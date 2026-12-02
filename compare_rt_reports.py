@@ -313,7 +313,7 @@ def attachment_report_fields(attachment: dict[str, Any]) -> dict[str, Any]:
         "id": attachment.get("id"),
         "type": attachment.get("content_type", attachment.get("type")),
         "name": attachment.get("filename", attachment.get("FileName")),
-        "created": parse_creation_timestamp(attachment.get("created")),
+        "created": attachment.get("created").astimezone(timezone.utc),
         #"created": attachment.get("created"),
         #left_created_utc = parse_creation_timestamp(left_created)
         "size_bytes": attachment.get("size_bytes"),
