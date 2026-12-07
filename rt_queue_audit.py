@@ -314,7 +314,7 @@ def ticket_updates(
         print(f"DEBUG: Processing history entry: {entry}")
         update_type = str(entry.get("Type", entry.get("type", "")))
         print(f"DEBUG: Update type: {update_type}")
-        id = str(entry.get("Id", entry.get("ID", "")))
+        id = str(entry.get("id", entry.get("id", "")))
         print(f"DEBUG: Update ID: {id}")
         transaction_id = get_transaction(client, id)
         print(f"DEBUG: Transaction ID: {transaction_id}")
