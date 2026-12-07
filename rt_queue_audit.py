@@ -318,7 +318,7 @@ def ticket_updates(
         #print(f"DEBUG: Update ID: {id}")
         transaction_entry = get_transaction(client, id)
         print(f"DEBUG: Transaction: {transaction_entry}")
-        transaction_type = str(transaction_entry.get("Type", transaction.get("Type", ""))) 
+        transaction_type = str(transaction_entry.get("Type", transaction_entry.get("Type", ""))) 
         print(f"DEBUG: Transaction type: {transaction_type}")
         if is_status_transaction(transaction_type):
             continue
