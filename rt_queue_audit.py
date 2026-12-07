@@ -311,13 +311,15 @@ def ticket_updates(
     all_content_available = True
 
     for entry in history:
-        print(f"DEBUG: Processing history entry: {entry}")
+        #print(f"DEBUG: Processing history entry: {entry}")
         update_type = str(entry.get("Type", entry.get("type", "")))
-        print(f"DEBUG: Update type: {update_type}")
+        #print(f"DEBUG: Update type: {update_type}")
         id = str(entry.get("id", entry.get("id", "")))
-        print(f"DEBUG: Update ID: {id}")
+        #print(f"DEBUG: Update ID: {id}")
         transaction_id = get_transaction(client, id)
         print(f"DEBUG: Transaction ID: {transaction_id}")
+        transaction_type = str(entry.get("Type", entry.get("type", ""))) 
+        print(f"DEBUG: Transaction type: {transaction_type}")
         if is_status_transaction(update_type):
             continue
         if update_type.lower() not in UPDATE_TYPES:
