@@ -290,6 +290,7 @@ def ticket_updates(
     all_content_available = True
 
     for entry in history:
+        print(f"DEBUG: Processing history entry: {entry}")
         update_type = str(entry.get("Type", entry.get("type", "")))
         print(f"DEBUG: Update type: {update_type}")
         if is_status_transaction(update_type):
