@@ -23,7 +23,8 @@ from rt_attachment_rules import is_file_upload_attachment, is_ignored_attachment
 
 API_SUFFIX = "/REST/2.0"
 PAGE_SIZE = 100
-UPDATE_TYPES = {"correspond", "comment", "emailrecord"}
+#UPDATE_TYPES = {"correspond", "comment", "emailrecord"}
+UPDATE_TYPES = {"correspond", "comment"}
 
 
 class RTError(Exception):
