@@ -317,13 +317,15 @@ def ticket_updates(
         id = str(entry.get("id", entry.get("id", "")))
         #print(f"DEBUG: Update ID: {id}")
         transaction_entry = get_transaction(client, id)
-        print(f"DEBUG: Transaction: {transaction_entry}")
+        #print(f"DEBUG: Transaction: {transaction_entry}")
         transaction_type = str(transaction_entry.get("Type", transaction_entry.get("Type", ""))) 
         print(f"DEBUG: Transaction type: {transaction_type}")
         if is_status_transaction(transaction_type):
             continue
         if transaction_type.lower() not in UPDATE_TYPES:
             continue
+        else:
+            print(f"DEBUG: Transaction: {transaction_entry}")
 
         transaction_id = value_id(transaction_entry)
         if transaction_id is None:
