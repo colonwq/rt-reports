@@ -314,8 +314,16 @@ def ticket_updates(
             transaction.get("Creator", entry.get("Creator", entry.get("creator"))),
         ):
             continue
+        
+        # Try to get content from transaction API first
         content = transaction.get("Content") if isinstance(transaction, dict) else None
         content_bytes = content.encode("utf-8") if isinstance(content, str) else None
+        
+        # If transaction API didn't provide content, fall back to history entry
+        if content_bytes is None:
+            content = entry.get("Content")
+            content_bytes = content.encode("utf-8") if isinstance(content, str) else None
+        
         updates.append({
             "id": transaction_id,
             "type": update_type,
