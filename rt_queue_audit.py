@@ -290,6 +290,14 @@ def get_transaction(client: RTClient, transaction_id: str) -> dict[str, Any] | N
         )
     return None
 
+def get_attachment_hyperlinks(transaction_entry: dict[str, Any]) -> list[dict[str, Any]]:
+    """Return all '_hyperlinks' entries where 'ref' == 'attachment'."""
+    hyperlinks = transaction_entry.get("_hyperlinks") or []
+    return [
+        link for link in hyperlinks
+        if isinstance(link, dict) and link.get("ref") == "attachment"
+    ]
+
 def ticket_updates(
     client: RTClient,
     ticket_id: str,
@@ -339,6 +347,8 @@ def ticket_updates(
             all_content_available = False
             continue
 
+        attachment_links = get_attachment_hyperlinks(transaction_entry)
+        print(f"DEBUG: Attachment links: {attachment_links}")
         transaction = client.get_json("transaction/" + quote(transaction_id, safe=""))
         if isinstance(transaction, dict) and not is_user_message_transaction(
             transaction.get("Type", update_type),
