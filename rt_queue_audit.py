@@ -23,7 +23,7 @@ from rt_attachment_rules import is_file_upload_attachment, is_ignored_attachment
 
 API_SUFFIX = "/REST/2.0"
 PAGE_SIZE = 100
-UPDATE_TYPES = {"correspond", "comment"}
+UPDATE_TYPES = {"correspond", "comment", "emailrecord"}
 
 
 class RTError(Exception):
@@ -268,6 +268,27 @@ def ticket_history(client: RTClient, ticket_id: str) -> list[dict[str, Any]]:
     """
     return client.collection(f"ticket/{quote(ticket_id, safe='')}/history")
 
+def get_transaction(client: RTClient, transaction_id: str) -> dict[str, Any] | None:
+    """Retrieve a single transaction by ID.
+
+    Args:
+        client: Authenticated RT REST2 client.
+        transaction_id: Transaction ID to fetch.
+
+    Returns:
+        Transaction dictionary, or ``None`` if not found.
+    """
+    try:
+        transaction = client.get_json("transaction/" + quote(transaction_id, safe=""))
+        if isinstance(transaction, dict):
+            return transaction
+    except RTError as exc:
+        client.log_debug(
+            "GET",
+            f"transaction/{transaction_id}",
+            f"failed to retrieve transaction: {exc}",
+        )
+    return None
 
 def ticket_updates(
     client: RTClient,
@@ -293,6 +314,10 @@ def ticket_updates(
         print(f"DEBUG: Processing history entry: {entry}")
         update_type = str(entry.get("Type", entry.get("type", "")))
         print(f"DEBUG: Update type: {update_type}")
+        id = str(entry.get("Id", entry.get("ID", "")))
+        print(f"DEBUG: Update ID: {id}")
+        transaction_id = get_transaction(client, id)
+        print(f"DEBUG: Transaction ID: {transaction_id}")
         if is_status_transaction(update_type):
             continue
         if update_type.lower() not in UPDATE_TYPES:
