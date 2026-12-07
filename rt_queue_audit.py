@@ -291,6 +291,7 @@ def ticket_updates(
 
     for entry in history:
         update_type = str(entry.get("Type", entry.get("type", "")))
+        print(f"DEBUG: Update type: {update_type}")
         if is_status_transaction(update_type):
             continue
         if update_type.lower() not in UPDATE_TYPES:
