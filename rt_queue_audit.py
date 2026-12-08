@@ -354,9 +354,15 @@ def ticket_updates(
         #attachment_link = "{'_url': 'https://hgsc-kdstest.hgsc.bcm.edu/REST/2.0/attachment/174317', 'ref': 'attachment'}" 
         for attachment_link in attachment_links:
             attachment_url = attachment_link.get("_url")
-            print(f"DEBUG: Attachment URL: {attachment_url}")
-            attachment_content = attachment_link.get("Content")
-            print(f"DEBUG: Attachment content: {attachment_content}")
+            # Extract transaction ID from attachment URL and get transaction record
+            parts = attachment_url.split('/')
+            transaction_id = parts[-1]
+            print(f"DEBUG: Extracted transaction ID: {transaction_id}")
+            
+            # Get transaction record
+            transaction_record = get_transaction(client, transaction_id)
+            print(f"DEBUG: Transaction record: {transaction_record}")
+            
 #attachment_url = '{ "id" : "143940",
 #      "type" : "transaction",
 #      "_url" : "https://hgsc-kdstest.hgsc.bcm.edu/REST/2.0/transaction/143940"
