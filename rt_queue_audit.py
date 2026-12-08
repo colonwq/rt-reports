@@ -350,6 +350,39 @@ def ticket_updates(
 
         attachment_links = get_attachment_hyperlinks(transaction_entry)
         print(f"DEBUG: Attachment links: {attachment_links}")
+       
+        #attachment_link = "{'_url': 'https://hgsc-kdstest.hgsc.bcm.edu/REST/2.0/attachment/174317', 'ref': 'attachment'}" 
+        for attachment_link in attachment_links:
+            attachment_url = attachment_link.get("_url")
+            print(f"DEBUG: Attachment URL: {attachment_url}")
+            attachment_content = attachment_link.get("content")
+            print(f"DEBUG: Attachment content: {attachment_content}")
+#attachment_url = '{ "id" : "143940",
+#      "type" : "transaction",
+#      "_url" : "https://hgsc-kdstest.hgsc.bcm.edu/REST/2.0/transaction/143940"
+#   },
+#   "Subject" : "",
+#   "id" : 174317,
+##   "Headers" : "MIME-Version: 1.0\nIn-Reply-To: <rt-4.2.2-4102-1483734404-1438.0-0-0@hgsc.bcm.edu>\nX-Mailer: MIME-tools 5.505 (Entity 5.505)\nContent-Disposition: inline\nX-RT-Interface: Web\nReferences: <rt-4.2.2-4102-1483734404-1438.0-0-0@hgsc.bcm.edu>\n <RT-Ticket-5381@hgsc.bcm.edu>\nContent-Type: text/html; charset=\"utf-8\"\nMessage-ID: <rt-4.2.2-5340-1483737739-1252.5381-0-0@hgsc.bcm.edu>\nContent-Transfer-Encoding: binary\nX-RT-Original-Encoding: utf-8\nRT-Send-CC:\nContent-Length: 17",
+#   "Created" : "2017-01-06T21:22:19Z",
+#   "Content" : "ZGlyZWN0b3kgZGVsZXRlZC4=\n",
+#   "_hyperlinks" : [
+#      {
+#         "ref" : "self",
+#         "id" : 174317,
+#         "_url" : "https://hgsc-kdstest.hgsc.bcm.edu/REST/2.0/attachment/174317",
+#         "type" : "attachment"
+#      }
+#   ],
+#   "Creator" : {
+#      "type" : "user",
+#      "_url" : "https://hgsc-kdstest.hgsc.bcm.edu/REST/2.0/user/schincke",
+#      "id" : "schincke"
+#   }
+#}'
+            
+            
+        
         transaction = client.get_json("transaction/" + quote(transaction_id, safe=""))
         if isinstance(transaction, dict) and not is_user_message_transaction(
             transaction.get("Type", update_type),
