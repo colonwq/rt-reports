@@ -320,109 +320,64 @@ def ticket_updates(
     all_content_available = True
 
     for entry in history:
-        #print(f"DEBUG: Processing history entry: {entry}")
         update_type = str(entry.get("Type", entry.get("type", "")))
-        #print(f"DEBUG: Update type: {update_type}")
-        id = str(entry.get("id", entry.get("id", "")))
-        #print(f"DEBUG: Update ID: {id}")
-        transaction_entry = get_transaction(client, id)
-        #print(f"DEBUG: Transaction: {transaction_entry}")
-        transaction_type = str(transaction_entry.get("Type", transaction_entry.get("Type", ""))) 
-        print(f"DEBUG: Transaction type: {transaction_type}")
-        if is_status_transaction(transaction_type):
+        
+        # Skip status transactions
+        if is_status_transaction(update_type):
             continue
-        if transaction_type.lower() not in UPDATE_TYPES:
+            
+        # Only process correspond and comment updates (not emailrecord)
+        if update_type.lower() not in UPDATE_TYPES:
             continue
-        else:
-            print(f"DEBUG: Transaction: {transaction_entry}")
 
-        transaction_id = value_id(transaction_entry)
-        if transaction_id is None:
+        transaction_id = str(entry.get("id", ""))
+        if not transaction_id:
+            continue
+            
+        # Get the transaction details
+        transaction_entry = get_transaction(client, transaction_id)
+        
+        # If we can't get the transaction entry, use content from history entry directly
+        if transaction_entry is None:
+            content = entry.get("Content")
+            content_bytes = content.encode("utf-8") if isinstance(content, str) else None
+            
             updates.append({
-                "id": None,
-                "type": transaction_type,
+                "id": transaction_id,
+                "type": update_type,
                 "created": entry.get("Created"),
-                "content_md5": None,
-                "content_size_bytes": None,
+                "content_md5": md5_hex(content_bytes) if content_bytes is not None else None,
+                "content_size_bytes": len(content_bytes) if content_bytes is not None else None,
             })
-            all_content_available = False
+            
+            if content_bytes is None:
+                all_content_available = False
             continue
 
-        attachment_links = get_attachment_hyperlinks(transaction_entry)
-        print(f"DEBUG: Attachment links: {attachment_links}")
-       
-        #attachment_link = "{'_url': 'https://hgsc-kdstest.hgsc.bcm.edu/REST/2.0/attachment/174317', 'ref': 'attachment'}" 
-        for attachment_link in attachment_links:
-            attachment_url = attachment_link.get("_url")
-            # Extract transaction ID from attachment URL and get transaction record
-            parts = attachment_url.split('/')
-            transaction_id = parts[-1]
-            print(f"DEBUG: Extracted transaction ID: {transaction_id}")
-            
-            # Get transaction record
-            transaction_record = get_transaction(client, transaction_id)
-            print(f"DEBUG: Transaction record: {transaction_record}")
-            
-#attachment_url = '{ "id" : "143940",
-#      "type" : "transaction",
-#      "_url" : "https://hgsc-kdstest.hgsc.bcm.edu/REST/2.0/transaction/143940"
-#   },
-#   "Subject" : "",
-#   "id" : 174317,
-##   "Headers" : "MIME-Version: 1.0\nIn-Reply-To: <rt-4.2.2-4102-1483734404-1438.0-0-0@hgsc.bcm.edu>\nX-Mailer: MIME-tools 5.505 (Entity 5.505)\nContent-Disposition: inline\nX-RT-Interface: Web\nReferences: <rt-4.2.2-4102-1483734404-1438.0-0-0@hgsc.bcm.edu>\n <RT-Ticket-5381@hgsc.bcm.edu>\nContent-Type: text/html; charset=\"utf-8\"\nMessage-ID: <rt-4.2.2-5340-1483737739-1252.5381-0-0@hgsc.bcm.edu>\nContent-Transfer-Encoding: binary\nX-RT-Original-Encoding: utf-8\nRT-Send-CC:\nContent-Length: 17",
-#   "Created" : "2017-01-06T21:22:19Z",
-#   "Content" : "ZGlyZWN0b3kgZGVsZXRlZC4=\n",
-#   "_hyperlinks" : [
-#      {
-#         "ref" : "self",
-#         "id" : 174317,
-#         "_url" : "https://hgsc-kdstest.hgsc.bcm.edu/REST/2.0/attachment/174317",
-#         "type" : "attachment"
-#      }
-#   ],
-#   "Creator" : {
-#      "type" : "user",
-#      "_url" : "https://hgsc-kdstest.hgsc.bcm.edu/REST/2.0/user/schincke",
-#      "id" : "schincke"
-#   }
-#}'
-            
-            
-        
-        transaction = client.get_json("transaction/" + quote(transaction_id, safe=""))
-        if isinstance(transaction, dict) and not is_user_message_transaction(
-            transaction.get("Type", update_type),
-            transaction.get("Creator", entry.get("Creator", entry.get("creator"))),
-        ):
-            continue
-        
         # Try to get content from transaction API first
-        content = transaction.get("Content") if isinstance(transaction, dict) else None
+        content = transaction_entry.get("Content") if isinstance(transaction_entry, dict) else None
         content_bytes = content.encode("utf-8") if isinstance(content, str) else None
         
         # If transaction API didn't provide content, fall back to history entry
         if content_bytes is None:
             content = entry.get("Content")
             content_bytes = content.encode("utf-8") if isinstance(content, str) else None
-        
+
         updates.append({
             "id": transaction_id,
             "type": update_type,
-            "created": transaction.get("Created", entry.get("Created")),
+            "created": transaction_entry.get("Created", entry.get("Created")),
             "content_md5": md5_hex(content_bytes) if content_bytes is not None else None,
             "content_size_bytes": len(content_bytes) if content_bytes is not None else None,
         })
-        client.log_debug(
-            "DATA",
-            f"ticket/{ticket_id}/transaction/{transaction_id}",
-            f"type={update_type!r}, created={updates[-1]['created']!r}, content_available={content_bytes is not None}",
-        )
+        
         if content_bytes is None:
             all_content_available = False
         else:
             content_by_id[transaction_id] = content_bytes
 
     updates.sort(key=lambda update: int(update["id"]) if str(update["id"]).isdigit() else -1)
+    
     try:
         aggregate = hashlib.md5()
         for update in updates:
@@ -432,8 +387,8 @@ def ticket_updates(
         aggregate_md5 = aggregate.hexdigest() if all_content_available else None
     except ValueError:
         aggregate_md5 = None
+        
     return updates, aggregate_md5
-
 
 def ticket_attachments(
     client: RTClient,
