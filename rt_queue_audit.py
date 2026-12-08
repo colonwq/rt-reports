@@ -355,7 +355,7 @@ def ticket_updates(
         for attachment_link in attachment_links:
             attachment_url = attachment_link.get("_url")
             print(f"DEBUG: Attachment URL: {attachment_url}")
-            attachment_content = attachment_link.get("content")
+            attachment_content = attachment_link.get("Content")
             print(f"DEBUG: Attachment content: {attachment_content}")
 #attachment_url = '{ "id" : "143940",
 #      "type" : "transaction",
