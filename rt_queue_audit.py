@@ -314,31 +314,55 @@ def ticket_updates(
     Returns:
         Included update records and their aggregate content MD5, if complete.
     """
+    import logging
+    logger = logging.getLogger(__name__)
+    
+    # Add more debugging at the start
+    logger.debug(f"=== START ticket_updates for ticket {ticket_id} ===")
+    
     history = history if history is not None else ticket_history(client, ticket_id)
+    logger.debug(f"Got {len(history)} history entries")
+    
     updates: list[dict[str, Any]] = []
     content_by_id: dict[str, bytes] = {}
     all_content_available = True
 
-    for entry in history:
+    for i, entry in enumerate(history):
+        logger.debug(f"Entry {i}: {entry}")
+        
+        # Let's also log what we get from the history
+        entry_type = str(entry.get("Type", entry.get("type", "UNKNOWN")))
+        entry_id = str(entry.get("id", "NO_ID"))
+        entry_content = entry.get("Content", "NO_CONTENT")
+        logger.debug(f"  Type: {entry_type}, ID: {entry_id}")
+        
         update_type = str(entry.get("Type", entry.get("type", "")))
+        logger.debug(f"Update type: {update_type}")
         
         # Skip status transactions
         if is_status_transaction(update_type):
+            logger.debug("Skipping status transaction")
             continue
             
         # Only process correspond and comment updates (not emailrecord)
         if update_type.lower() not in UPDATE_TYPES:
+            logger.debug(f"Skipping non-correspond/comment type: {update_type}")
             continue
 
         transaction_id = str(entry.get("id", ""))
+        logger.debug(f"Transaction ID: {transaction_id}")
+        
         if not transaction_id:
+            logger.debug("Empty transaction ID, skipping")
             continue
             
         # Get the transaction details
         transaction_entry = get_transaction(client, transaction_id)
+        logger.debug(f"Transaction entry: {transaction_entry}")
         
         # If we can't get the transaction entry, use content from history entry directly
         if transaction_entry is None:
+            logger.debug("Transaction API failed, falling back to history content")
             content = entry.get("Content")
             content_bytes = content.encode("utf-8") if isinstance(content, str) else None
             
@@ -360,6 +384,7 @@ def ticket_updates(
         
         # If transaction API didn't provide content, fall back to history entry
         if content_bytes is None:
+            logger.debug("Transaction API provided no content, falling back to history")
             content = entry.get("Content")
             content_bytes = content.encode("utf-8") if isinstance(content, str) else None
 
@@ -371,12 +396,16 @@ def ticket_updates(
             "content_size_bytes": len(content_bytes) if content_bytes is not None else None,
         })
         
+        logger.debug(f"Added update {transaction_id} with content size: {len(content_bytes) if content_bytes else 0}")
+        
         if content_bytes is None:
             all_content_available = False
         else:
             content_by_id[transaction_id] = content_bytes
 
     updates.sort(key=lambda update: int(update["id"]) if str(update["id"]).isdigit() else -1)
+    
+    logger.debug(f"Total updates collected: {len(updates)}")
     
     try:
         aggregate = hashlib.md5()
@@ -388,6 +417,7 @@ def ticket_updates(
     except ValueError:
         aggregate_md5 = None
         
+    logger.debug(f"=== END ticket_updates for ticket {ticket_id} ===")
     return updates, aggregate_md5
 
 def ticket_attachments(
