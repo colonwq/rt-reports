@@ -79,13 +79,14 @@ def first_sunday(year: int, month: int) -> int:
     return 1 + (6 - first_day) % 7
 
 
-def parse_creation_timestamp(value: Any) -> datetime | None:
+def parse_creation_timestamp(value: Any, naive_tz: str = "America/Chicago") -> datetime | None:
     """Parse an RT timestamp and normalize it to UTC.
-
-    Naive timestamps are interpreted in America/Chicago for RT4 compatibility.
 
     Args:
         value: Timestamp string from an RT report.
+        naive_tz: Timezone assumed when ``value`` has no explicit UTC offset
+            (``"America/Chicago"`` for RT 4.4.3 ticket timestamps, or
+            ``"UTC"`` for RT 4.4.3 attachment and transaction timestamps).
 
     Returns:
         UTC-aware datetime, or ``None`` when the value is absent or invalid.
@@ -99,8 +100,10 @@ def parse_creation_timestamp(value: Any) -> datetime | None:
         return None
 
     if parsed.tzinfo is None:
+        if naive_tz.upper() == "UTC":
+            return parsed.replace(tzinfo=timezone.utc)
         try:
-            parsed = parsed.replace(tzinfo=ZoneInfo("America/Chicago"))
+            parsed = parsed.replace(tzinfo=ZoneInfo(naive_tz))
         except ZoneInfoNotFoundError:
             # Windows may not have an IANA timezone database installed.
             year = parsed.year
@@ -111,21 +114,26 @@ def parse_creation_timestamp(value: Any) -> datetime | None:
     return parsed.astimezone(timezone.utc)
 
 
-def creation_timestamp_key(value: Any) -> str:
+def creation_timestamp_key(value: Any, naive_tz: str = "America/Chicago") -> str:
     """Build a stable comparison key for a creation timestamp.
 
     Args:
         value: Timestamp string from an RT report.
+        naive_tz: Timezone assumed when ``value`` has no explicit offset.
 
     Returns:
         UTC ISO timestamp when parseable, otherwise normalized source text.
     """
-    parsed = parse_creation_timestamp(value)
+    parsed = parse_creation_timestamp(value, naive_tz=naive_tz)
     return parsed.isoformat() if parsed else normalized(value)
 
 
 def change_is_after_cutoff(change: dict[str, Any], cutoff: Any) -> bool:
     """Check whether a timestamped change occurred after an RT cutoff.
+
+    Attachment and transaction ``created`` values in RT 4.4.3 are already UTC
+    without a ``Z`` suffix, while ticket ``last_updated`` values are local
+    ``America/Chicago`` time when naive.
 
     Args:
         change: Attachment or transaction record containing ``created``.
@@ -134,8 +142,8 @@ def change_is_after_cutoff(change: dict[str, Any], cutoff: Any) -> bool:
     Returns:
         ``True`` only when both timestamps parse and change is later.
     """
-    change_time = parse_creation_timestamp(change.get("created"))
-    cutoff_time = parse_creation_timestamp(cutoff)
+    change_time = parse_creation_timestamp(change.get("created"), naive_tz="UTC")
+    cutoff_time = parse_creation_timestamp(cutoff, naive_tz="America/Chicago")
     return change_time is not None and cutoff_time is not None and change_time > cutoff_time
 
 
@@ -310,11 +318,19 @@ def chicago_to_utc_iso(timestamp_str: str, fmt: str = "%Y-%m-%d %H:%M:%S") -> st
     utc_dt = aware_chicago.astimezone(timezone.utc)
     return utc_dt.strftime("%Y-%m-%d %H:%M:%SZ")
 
-def format_iso_z(timestamp_str: str) -> str:
-    """Replace the space separator with 'T' and append 'Z' without time zone conversion."""
-    if timestamp_str.endswith("Z"):
-        return timestamp_str
-    return f"{timestamp_str.replace(' ', 'T', 1)}Z"
+def format_iso_z(value: Any) -> str | None:
+    """Normalize a UTC timestamp (possibly naive) to ISO-8601 'Z' format."""
+    if value is None:
+        return None
+    text = str(value).strip()
+    if not text:
+        return None
+    parsed = parse_creation_timestamp(text, naive_tz="UTC")
+    if parsed is not None:
+        return parsed.strftime("%Y-%m-%dT%H:%M:%SZ")
+    if text.endswith("Z"):
+        return text
+    return f"{text.replace(' ', 'T', 1)}Z"
 
 def attachment_report_fields(attachment: dict[str, Any]) -> dict[str, Any]:
     """Select comparable and displayable fields from an attachment record.
@@ -606,13 +622,16 @@ def compare_attachments(
 def message_base_key(message: dict[str, Any]) -> tuple[str, str]:
     """Build a message pairing key from type and normalized creation time.
 
+    Reply/comment transaction timestamps from RT 4.4.3 are already UTC without
+    a timezone suffix.
+
     Args:
         message: Reply/comment transaction record.
 
     Returns:
-        Normalized message type and timestamp key.
+        Normalized message type and UTC timestamp key.
     """
-    return normalized(message.get("type")), creation_timestamp_key(message.get("created"))
+    return normalized(message.get("type")), creation_timestamp_key(message.get("created"), naive_tz="UTC")
 
 
 def compare_messages(
@@ -762,7 +781,7 @@ def compare_reports(
         "message_differences": differing_messages,
         "comparison_notes": {
             "ticket_matching": "Ticket IDs are matched first. If IDs differ, a unique normalized subject plus creation timestamp is used as fallback.",
-            "creation_time_matching": "Creation timestamps with an explicit timezone are compared as instants; timezone-naive timestamps are interpreted as America/Chicago local time before comparison.",
+            "creation_time_matching": "Creation timestamps with an explicit timezone are compared as instants; timezone-naive ticket timestamps are interpreted as America/Chicago local time, while timezone-naive attachment and reply/comment timestamps are interpreted as UTC.",
             "change_cutoff": "Per-ticket attachments and reply/comment updates later than the other report's last_updated time are excluded from comparison.",
             "attachment_count_tolerance": "For RT 4.4 (REST 1.0) versus RT 5 (REST 2.0), RT4 having exactly one fewer attachment is treated as an expected count difference.",
             "ignored_attachment_md5s": sorted(IGNORED_ATTACHMENT_MD5S),
