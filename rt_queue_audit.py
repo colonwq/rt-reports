@@ -18,7 +18,13 @@ from urllib.parse import quote, urlencode, urlsplit
 from urllib.request import HTTPSHandler, Request, build_opener
 from rt_report_writer import JSONReportWriter
 from rt_auth import load_auth, redacted_url
-from rt_attachment_rules import is_file_upload_attachment, is_ignored_attachment_md5, is_user_message_transaction
+from rt_attachment_rules import (
+    is_file_upload_attachment,
+    is_ignored_attachment_md5,
+    is_user_message_transaction,
+    normalize_message_content,
+    select_message_body_content,
+)
 
 
 API_SUFFIX = "/REST/2.0"
@@ -400,9 +406,9 @@ def transaction_message_content(
     """
     direct_content = transaction_entry.get("Content")
     if isinstance(direct_content, str):
-        return direct_content.encode("utf-8")
+        return normalize_message_content(direct_content.encode("utf-8"))
 
-    candidates: list[tuple[str, bytes]] = []
+    parts: list[tuple[Any, Any, bytes | None]] = []
     for link in get_attachment_hyperlinks(transaction_entry):
         attachment_id = hyperlink_resource_id(link)
         if not attachment_id:
@@ -410,33 +416,19 @@ def transaction_message_content(
         detail = get_attachment(client, attachment_id, attachment_cache)
         if not isinstance(detail, dict):
             continue
-        filename = detail.get("Filename", detail.get("FileName"))
-        if str(filename or "").strip():
-            continue
-        raw_content_type = str(detail.get("ContentType", detail.get("FileType")) or "")
-        mime_type = raw_content_type.split(";", 1)[0].strip().casefold()
-        if mime_type.startswith("multipart/"):
-            continue
-        decoded = decode_attachment_content(detail.get("Content"))
-        if decoded is None:
-            continue
-        candidates.append((mime_type, decoded))
+        parts.append((
+            detail.get("Filename", detail.get("FileName")),
+            detail.get("ContentType", detail.get("FileType")),
+            decode_attachment_content(detail.get("Content")),
+        ))
 
-    if candidates:
-        for selector in (
-            lambda mime, body: bool(body) and mime == "text/plain",
-            lambda mime, body: bool(body) and mime == "text/html",
-            lambda mime, body: bool(body) and mime.startswith("text/"),
-            lambda mime, body: bool(body),
-            lambda mime, body: True,
-        ):
-            for mime_type, decoded in candidates:
-                if selector(mime_type, decoded):
-                    return decoded
+    selected = select_message_body_content(parts)
+    if selected is not None:
+        return selected
 
     history_content = history_entry.get("Content")
     if isinstance(history_content, str):
-        return history_content.encode("utf-8")
+        return normalize_message_content(history_content.encode("utf-8"))
     return None
 
 
@@ -495,7 +487,11 @@ def ticket_updates(
             if not explicit_type or not is_user_message_transaction(explicit_type, creator):
                 continue
             history_content = entry.get("Content")
-            content_bytes = history_content.encode("utf-8") if isinstance(history_content, str) else None
+            content_bytes = (
+                normalize_message_content(history_content.encode("utf-8"))
+                if isinstance(history_content, str)
+                else None
+            )
             updates.append({
                 "id": transaction_id,
                 "type": explicit_type,
@@ -833,7 +829,7 @@ def main() -> int:
             notes = {
                 "attachment_md5": "MD5 of decoded raw attachment bytes.",
                 "ignored_attachments": "Two standard system-message attachments are omitted by MD5.",
-                "update_md5": "MD5 of decoded transaction message content (from transaction Content or linked body attachment); aggregate concatenates available contents in transaction ID order with no separators.",
+                "update_md5": "MD5 of normalized transaction message content (CRLF normalized to LF, trailing blank lines removed; from transaction Content or linked body attachment); aggregate concatenates available contents in transaction ID order with no separators.",
                 "unavailable_content": "A null checksum means RT did not return content or MD5 was unavailable.",
             }
             writer = JSONReportWriter(

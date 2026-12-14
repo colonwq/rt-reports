@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 
@@ -97,3 +98,59 @@ def is_file_upload_attachment(transaction_type: Any, creator: Any, filename: Any
     if transaction_type not in FILE_ATTACHMENT_TRANSACTION_TYPES:
         return False
     return bool(str(filename or "").strip())
+
+
+def normalize_message_content(content: bytes) -> bytes:
+    """Normalize line endings and strip trailing blank lines from message bodies.
+
+    RT 4.4.3 REST 1.0 responses normalize line breaks and may append extra
+    trailing blank lines after ``Content:``; applying the same normalization on
+    both RT 4.4.3 and RT 5.0.10 ensures matching message checksums.
+
+    Args:
+        content: Raw message body bytes.
+
+    Returns:
+        Normalized message body bytes with LF endings and no trailing blank lines.
+    """
+    normalized = content.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+    normalized = re.sub(rb"(?:\n[ \t]*)+$", b"", normalized)
+    return normalized.rstrip(b"\n")
+
+
+def select_message_body_content(
+    parts: list[tuple[Any, Any, bytes | None]],
+) -> bytes | None:
+    """Select and normalize the primary message body from transaction attachments.
+
+    Args:
+        parts: Sequence of ``(filename, content_type, body_bytes)`` tuples.
+
+    Returns:
+        Normalized body bytes for the highest-priority inline part, or ``None``.
+    """
+    candidates: list[tuple[str, bytes]] = []
+    for filename, content_type, body in parts:
+        if str(filename or "").strip():
+            continue
+        mime_type = str(content_type or "").split(";", 1)[0].strip().casefold()
+        if mime_type.startswith("multipart/"):
+            continue
+        if body is None:
+            continue
+        candidates.append((mime_type, normalize_message_content(body)))
+
+    if not candidates:
+        return None
+
+    for selector in (
+        lambda mime, body: bool(body) and mime == "text/plain",
+        lambda mime, body: bool(body) and mime == "text/html",
+        lambda mime, body: bool(body) and mime.startswith("text/"),
+        lambda mime, body: bool(body),
+        lambda mime, body: True,
+    ):
+        for mime_type, body in candidates:
+            if selector(mime_type, body):
+                return body
+    return None

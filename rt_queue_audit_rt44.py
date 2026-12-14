@@ -20,7 +20,11 @@ from urllib.parse import quote, urlencode, urlsplit
 from urllib.request import HTTPSHandler, HTTPCookieProcessor, Request, build_opener
 from rt_report_writer import JSONReportWriter
 from rt_auth import load_auth, redacted_url
-from rt_attachment_rules import is_ignored_attachment_md5, is_user_message_transaction
+from rt_attachment_rules import (
+    is_ignored_attachment_md5,
+    is_user_message_transaction,
+    select_message_body_content,
+)
 
 
 API_SUFFIX = "/REST/1.0"
@@ -187,7 +191,10 @@ def parse_fields(text: str) -> dict[str, str]:
                 fields[key] = value
             current_key = key
         elif current_key is not None:
-            continuation = line[1:] if line.startswith(" ") else line
+            indent_width = len(current_key) + 2
+            leading_spaces = len(line) - len(line.lstrip(" "))
+            strip_len = min(indent_width, leading_spaces)
+            continuation = line[strip_len:] if strip_len else line
             fields[current_key] += "\n" + continuation
     return fields
 
@@ -443,11 +450,51 @@ def list_ticket_ids(client: RTClient, queue_name: str) -> list[str]:
     return sorted(ticket_ids(response), key=int)
 
 
+def _is_not_found_or_forbidden(exc: RTError) -> bool:
+    """Return ``True`` when an RTError represents HTTP/RT 403 or 404."""
+    return bool(re.search(r"\b(?:HTTP|RT)\s+(?:403|404)\b", str(exc)))
+
+
+def _load_ticket_attachment_details(
+    client: RTClient,
+    ticket_id: str,
+    attachment_details_cache: dict[str, dict[str, str]] | None = None,
+) -> dict[str, dict[str, str]]:
+    """Fetch and cache REST1.0 attachment detail records for a ticket."""
+    cache = attachment_details_cache if attachment_details_cache is not None else {}
+    if cache:
+        return cache
+    ticket_path = "ticket/" + quote(ticket_id, safe="")
+    try:
+        listing = client.get_text(ticket_path + "/attachments")
+    except RTError as exc:
+        if _is_not_found_or_forbidden(exc):
+            return cache
+        raise
+    for attachment_id in attachment_ids(listing):
+        if attachment_id in cache:
+            continue
+        try:
+            cache[attachment_id] = parse_fields(
+                client.get_text(ticket_path + "/attachments/" + quote(attachment_id, safe=""))
+            )
+        except RTError as exc:
+            if not _is_not_found_or_forbidden(exc):
+                raise
+            client.log_debug(
+                "GET",
+                f"ticket/{ticket_id}/attachments/{attachment_id}",
+                f"failed to retrieve attachment: {exc}",
+            )
+    return cache
+
+
 def ticket_attachments(
     client: RTClient,
     ticket_id: str,
     contents: dict[str, bytes] | None = None,
     history: list[dict[str, str]] | None = None,
+    attachment_details_cache: dict[str, dict[str, str]] | None = None,
 ) -> list[dict[str, Any]]:
     """Collect named RT4 attachments and their content metadata/checksums.
 
@@ -456,6 +503,7 @@ def ticket_attachments(
         ticket_id: Ticket ID to audit.
         contents: Optional mutable map populated with retrieved bytes by attachment ID.
         history: Optional previously fetched ticket history for transaction resolution.
+        attachment_details_cache: Optional mutable cache keyed by attachment ID.
 
     Returns:
         Named attachment records retained by the shared MD5 exclusions.
@@ -469,14 +517,21 @@ def ticket_attachments(
     for attachment_id in attachment_ids(listing):
         detail: dict[str, str] = {}
         detail_error: str | None = None
-        try:
-            detail = parse_fields(
-                client.get_text(ticket_path + "/attachments/" + quote(attachment_id, safe=""))
-            )
-        except RTError as exc:
-            detail_error = str(exc)
+        if attachment_details_cache is not None and attachment_id in attachment_details_cache:
+            detail = attachment_details_cache[attachment_id]
+        else:
+            try:
+                detail = parse_fields(
+                    client.get_text(ticket_path + "/attachments/" + quote(attachment_id, safe=""))
+                )
+                if attachment_details_cache is not None:
+                    attachment_details_cache[attachment_id] = detail
+            except RTError as exc:
+                detail_error = str(exc)
 
-        transaction_id = detail.get("TransactionId")
+        transaction_id = (
+            (detail.get("Transaction") or detail.get("TransactionId") or "").strip() or None
+        )
         filename = detail.get("Filename")
         transaction = attachment_transaction(history, attachment_id, transaction_id, filename, client)
         if transaction_id is None and transaction is not None:
@@ -540,31 +595,60 @@ def ticket_updates(
     client: RTClient,
     ticket_id: str,
     history: list[dict[str, str]] | None = None,
+    attachment_details_cache: dict[str, dict[str, str]] | None = None,
 ) -> tuple[list[dict[str, Any]], str | None]:
     """Collect user-authored RT4 correspondence/comments and content checksums.
+
+    Message bodies are resolved from each transaction's linked inline
+    attachment record rather than rendered history text so checksums match
+    RT 5.0.10.
 
     Args:
         client: Authenticated RT REST1.0 client.
         ticket_id: Ticket ID to audit.
         history: Optional previously fetched ticket history.
+        attachment_details_cache: Optional per-ticket attachment detail cache.
 
     Returns:
         Included update records and their aggregate content MD5, if complete.
     """
     history = history if history is not None else ticket_history(client, ticket_id)
+    user_entries = [
+        fields for fields in history
+        if is_user_message_transaction(fields.get("Type", ""), fields.get("Creator"))
+    ]
+
+    attachments_by_txn: dict[str, list[dict[str, str]]] = {}
+    if user_entries:
+        details = _load_ticket_attachment_details(client, ticket_id, attachment_details_cache)
+        for attachment_id, detail in sorted(
+            details.items(),
+            key=lambda item: int(item[0]) if str(item[0]).isdigit() else -1,
+        ):
+            txn_raw = detail.get("Transaction") or detail.get("TransactionId") or ""
+            txn_match = re.search(r"\d+", str(txn_raw))
+            if txn_match:
+                attachments_by_txn.setdefault(txn_match.group(0), []).append(detail)
+
     updates: list[dict[str, Any]] = []
     content_by_id: dict[str, bytes] = {}
     complete = True
 
-    for fields in history:
+    for fields in user_entries:
         update_type = fields.get("Type", "")
-        if not is_user_message_transaction(update_type, fields.get("Creator")):
-            continue
-
         update_id_match = re.search(r"\d+", fields.get("id", ""))
         update_id = update_id_match.group(0) if update_id_match else None
-        content = fields.get("Content")
-        content_bytes = content.encode("utf-8") if content is not None else None
+
+        txn_attachments = attachments_by_txn.get(update_id, []) if update_id else []
+        parts = [
+            (
+                att.get("Filename") or att.get("FileName"),
+                att.get("ContentType"),
+                att["Content"].encode("utf-8") if isinstance(att.get("Content"), str) else None,
+            )
+            for att in txn_attachments
+        ]
+        content_bytes = select_message_body_content(parts)
         updates.append({
             "id": update_id,
             "type": update_type,
@@ -625,8 +709,19 @@ def build_report(
         print(f"Processing ticket {index}/{len(ids)} (ID {ticket_id})...", file=sys.stderr)
         fields = parse_fields(client.get_text(f"ticket/{quote(ticket_id, safe='')}/show"))
         history = ticket_history(client, ticket_id)
-        attachments = ticket_attachments(client, ticket_id, history=history)
-        updates, updates_md5 = ticket_updates(client, ticket_id, history)
+        attachment_details_cache: dict[str, dict[str, str]] = {}
+        attachments = ticket_attachments(
+            client,
+            ticket_id,
+            history=history,
+            attachment_details_cache=attachment_details_cache,
+        )
+        updates, updates_md5 = ticket_updates(
+            client,
+            ticket_id,
+            history=history,
+            attachment_details_cache=attachment_details_cache,
+        )
         client.log_debug(
             "DATA",
             f"ticket/{ticket_id}",
@@ -719,7 +814,7 @@ def main() -> int:
             notes = {
                 "attachment_md5": "MD5 of the REST 1.0 attachment /content body after removing its final line; original binary reconstruction can vary by RT encoding.",
                 "ignored_attachments": "Two standard system-message attachments are omitted by MD5.",
-                "update_md5": "MD5 of UTF-8 history Content; aggregate concatenates available contents in transaction ID order with no separators.",
+                "update_md5": "MD5 of normalized transaction message content (CRLF normalized to LF, trailing blank lines removed; from linked body attachment); aggregate concatenates available contents in transaction ID order with no separators.",
                 "unavailable_content": "A null checksum means content was unavailable or MD5 could not be calculated.",
             }
             writer = JSONReportWriter(
