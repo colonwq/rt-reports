@@ -396,6 +396,11 @@ def remove_last_attachment_line(content: bytes) -> bytes:
         print(f"Removing trailing LF from content of length {len(updated)}", file=sys.stderr)
         updated = updated[:-1]
 
+    # Remove one more byte from the end for attachment size matching
+    if updated:
+        print(f"Removing last byte from content of length {len(updated)}", file=sys.stderr)
+        updated = updated[:-1]
+
     return updated
 
 def remove_last_attachment_line2(content: bytes) -> bytes:
