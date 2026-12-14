@@ -269,40 +269,193 @@ def ticket_history(client: RTClient, ticket_id: str) -> list[dict[str, Any]]:
     """
     return client.collection(f"ticket/{quote(ticket_id, safe='')}/history")
 
-def get_transaction(client: RTClient, transaction_id: str) -> dict[str, Any] | None:
-    """Retrieve a single transaction by ID.
+def _is_not_found_or_forbidden(exc: RTError) -> bool:
+    """Return ``True`` when an RTError represents HTTP 403 or 404."""
+    message = str(exc)
+    return "RT returned HTTP 403 " in message or "RT returned HTTP 404 " in message
+
+
+def decode_attachment_content(content: Any) -> bytes | None:
+    """Decode base64 attachment content returned by RT REST2.
+
+    Args:
+        content: Raw ``Content`` field from an RT REST2 attachment resource.
+
+    Returns:
+        Decoded bytes, or ``None`` if content is missing or invalid base64.
+    """
+    if not isinstance(content, str):
+        return None
+    try:
+        return base64.b64decode("".join(content.split()), validate=True)
+    except (ValueError, TypeError):
+        return None
+
+
+def hyperlink_resource_id(link: dict[str, Any]) -> str | None:
+    """Extract a resource ID from an RT REST2 ``_hyperlinks`` item."""
+    link_id = value_id(link)
+    if link_id:
+        return link_id
+    url = link.get("_url")
+    if not isinstance(url, str) or not url.strip():
+        return None
+    path = urlsplit(url.strip()).path.rstrip("/")
+    resource_id = path.rsplit("/", 1)[-1] if path else ""
+    return resource_id or None
+
+
+def _get_cached_resource(
+    client: RTClient,
+    resource_type: str,
+    resource_id: str,
+    cache: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, Any] | None:
+    """Fetch a single RT REST2 resource by type and ID, using an optional cache."""
+    if cache is not None and resource_id in cache:
+        return cache[resource_id]
+    path = f"{resource_type}/{quote(resource_id, safe='')}"
+    try:
+        resource = client.get_json(path)
+        if isinstance(resource, dict):
+            if cache is not None:
+                cache[resource_id] = resource
+            return resource
+    except RTError as exc:
+        if not _is_not_found_or_forbidden(exc):
+            raise
+        client.log_debug(
+            "GET",
+            f"{resource_type}/{resource_id}",
+            f"failed to retrieve {resource_type}: {exc}",
+        )
+    return None
+
+
+def get_transaction(
+    client: RTClient,
+    transaction_id: str,
+    transaction_cache: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, Any] | None:
+    """Retrieve a single transaction by ID, using an optional per-ticket cache.
 
     Args:
         client: Authenticated RT REST2 client.
         transaction_id: Transaction ID to fetch.
+        transaction_cache: Optional mutable cache keyed by transaction ID.
 
     Returns:
-        Transaction dictionary, or ``None`` if not found.
+        Transaction dictionary, or ``None`` if RT returns HTTP 403/404 or non-dict JSON.
     """
-    try:
-        transaction = client.get_json("transaction/" + quote(transaction_id, safe=""))
-        if isinstance(transaction, dict):
-            return transaction
-    except RTError as exc:
-        client.log_debug(
-            "GET",
-            f"transaction/{transaction_id}",
-            f"failed to retrieve transaction: {exc}",
-        )
-    return None
+    return _get_cached_resource(client, "transaction", transaction_id, transaction_cache)
+
+
+def get_attachment(
+    client: RTClient,
+    attachment_id: str,
+    attachment_cache: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, Any] | None:
+    """Retrieve a single attachment by ID, using an optional per-ticket cache.
+
+    Args:
+        client: Authenticated RT REST2 client.
+        attachment_id: Attachment ID to fetch.
+        attachment_cache: Optional mutable cache keyed by attachment ID.
+
+    Returns:
+        Attachment dictionary, or ``None`` if RT returns HTTP 403/404 or non-dict JSON.
+    """
+    return _get_cached_resource(client, "attachment", attachment_id, attachment_cache)
+
 
 def get_attachment_hyperlinks(transaction_entry: dict[str, Any]) -> list[dict[str, Any]]:
-    """Return all '_hyperlinks' entries where 'ref' == 'attachment'."""
+    """Return all ``_hyperlinks`` entries where ``ref`` is ``'attachment'``."""
     hyperlinks = transaction_entry.get("_hyperlinks") or []
     return [
         link for link in hyperlinks
         if isinstance(link, dict) and link.get("ref") == "attachment"
     ]
 
+
+def transaction_message_content(
+    client: RTClient,
+    transaction_entry: dict[str, Any],
+    history_entry: dict[str, Any],
+    attachment_cache: dict[str, dict[str, Any]] | None = None,
+) -> bytes | None:
+    """Resolve message body bytes for a Correspond/Comment transaction.
+
+    In RT5 REST2, transaction resources carry message bodies in linked
+    attachment resources (with base64-encoded ``Content``) rather than directly
+    on the transaction object.
+
+    Args:
+        client: Authenticated RT REST2 client.
+        transaction_entry: Full transaction dictionary from ``transaction/{id}``.
+        history_entry: Summary dictionary from ``ticket/{id}/history``.
+        attachment_cache: Optional per-ticket attachment detail cache.
+
+    Returns:
+        Decoded message body bytes, or ``None`` if unavailable.
+    """
+    direct_content = transaction_entry.get("Content")
+    if isinstance(direct_content, str):
+        return direct_content.encode("utf-8")
+
+    candidates: list[tuple[str, bytes]] = []
+    for link in get_attachment_hyperlinks(transaction_entry):
+        attachment_id = hyperlink_resource_id(link)
+        if not attachment_id:
+            continue
+        detail = get_attachment(client, attachment_id, attachment_cache)
+        if not isinstance(detail, dict):
+            continue
+        filename = detail.get("Filename", detail.get("FileName"))
+        if str(filename or "").strip():
+            continue
+        raw_content_type = str(detail.get("ContentType", detail.get("FileType")) or "")
+        mime_type = raw_content_type.split(";", 1)[0].strip().casefold()
+        if mime_type.startswith("multipart/"):
+            continue
+        decoded = decode_attachment_content(detail.get("Content"))
+        if decoded is None:
+            continue
+        candidates.append((mime_type, decoded))
+
+    if candidates:
+        for selector in (
+            lambda mime, body: bool(body) and mime == "text/plain",
+            lambda mime, body: bool(body) and mime == "text/html",
+            lambda mime, body: bool(body) and mime.startswith("text/"),
+            lambda mime, body: bool(body),
+            lambda mime, body: True,
+        ):
+            for mime_type, decoded in candidates:
+                if selector(mime_type, decoded):
+                    return decoded
+
+    history_content = history_entry.get("Content")
+    if isinstance(history_content, str):
+        return history_content.encode("utf-8")
+    return None
+
+
+def _entry_explicit_type(entry: dict[str, Any]) -> str:
+    """Return an explicit RT transaction Type from a history entry, if present."""
+    if entry.get("Type"):
+        return str(entry["Type"]).strip()
+    lower_type = str(entry.get("type") or "").strip()
+    if lower_type and lower_type.casefold() != "transaction":
+        return lower_type
+    return ""
+
+
 def ticket_updates(
     client: RTClient,
     ticket_id: str,
     history: list[dict[str, Any]] | None = None,
+    transaction_cache: dict[str, dict[str, Any]] | None = None,
+    attachment_cache: dict[str, dict[str, Any]] | None = None,
 ) -> tuple[list[dict[str, Any]], str | None]:
     """Collect user-authored correspondence/comments and their content checksums.
 
@@ -310,103 +463,94 @@ def ticket_updates(
         client: Authenticated RT REST2 client.
         ticket_id: Ticket ID to audit.
         history: Optional previously fetched ticket history.
+        transaction_cache: Optional per-ticket transaction cache.
+        attachment_cache: Optional per-ticket attachment detail cache.
 
     Returns:
         Included update records and their aggregate content MD5, if complete.
     """
-    import logging
-    logger = logging.getLogger(__name__)
-    
-    # Add more debugging at the start
-    logger.debug(f"=== START ticket_updates for ticket {ticket_id} ===")
-    
     history = history if history is not None else ticket_history(client, ticket_id)
-    logger.debug(f"Got {len(history)} history entries")
-    
+    transaction_cache = transaction_cache if transaction_cache is not None else {}
+    attachment_cache = attachment_cache if attachment_cache is not None else {}
     updates: list[dict[str, Any]] = []
     content_by_id: dict[str, bytes] = {}
     all_content_available = True
 
-    for i, entry in enumerate(history):
-        logger.debug(f"Entry {i}: {entry}")
-        
-        # Let's also log what we get from the history
-        entry_type = str(entry.get("Type", entry.get("type", "UNKNOWN")))
-        entry_id = str(entry.get("id", "NO_ID"))
-        entry_content = entry.get("Content", "NO_CONTENT")
-        logger.debug(f"  Type: {entry_type}, ID: {entry_id}")
-        
-        update_type = str(entry.get("Type", entry.get("type", "")))
-        logger.debug(f"Update type: {update_type}")
-        
-        # Skip status transactions
-        if is_status_transaction(update_type):
-            logger.debug("Skipping status transaction")
-            continue
-            
-        # Only process correspond and comment updates (not emailrecord)
-        if update_type.lower() not in UPDATE_TYPES:
-            logger.debug(f"Skipping non-correspond/comment type: {update_type}")
+    for entry in history:
+        transaction_id = value_id(entry)
+        explicit_type = _entry_explicit_type(entry)
+        if explicit_type and (
+            is_status_transaction(explicit_type)
+            or explicit_type.casefold() not in UPDATE_TYPES
+        ):
             continue
 
-        transaction_id = str(entry.get("id", ""))
-        logger.debug(f"Transaction ID: {transaction_id}")
-        
-        if not transaction_id:
-            logger.debug("Empty transaction ID, skipping")
-            continue
-            
-        # Get the transaction details
-        transaction_entry = get_transaction(client, transaction_id)
-        logger.debug(f"Transaction entry: {transaction_entry}")
-        
-        # If we can't get the transaction entry, use content from history entry directly
+        transaction_entry = (
+            get_transaction(client, transaction_id, transaction_cache)
+            if transaction_id is not None
+            else None
+        )
         if transaction_entry is None:
-            logger.debug("Transaction API failed, falling back to history content")
-            content = entry.get("Content")
-            content_bytes = content.encode("utf-8") if isinstance(content, str) else None
-            
+            creator = entry.get("Creator", entry.get("creator"))
+            if not explicit_type or not is_user_message_transaction(explicit_type, creator):
+                continue
+            history_content = entry.get("Content")
+            content_bytes = history_content.encode("utf-8") if isinstance(history_content, str) else None
             updates.append({
                 "id": transaction_id,
-                "type": update_type,
+                "type": explicit_type,
                 "created": entry.get("Created"),
                 "content_md5": md5_hex(content_bytes) if content_bytes is not None else None,
                 "content_size_bytes": len(content_bytes) if content_bytes is not None else None,
             })
-            
-            if content_bytes is None:
+            if transaction_id is None or content_bytes is None:
                 all_content_available = False
+            else:
+                content_by_id[transaction_id] = content_bytes
             continue
 
-        # Try to get content from transaction API first
-        content = transaction_entry.get("Content") if isinstance(transaction_entry, dict) else None
-        content_bytes = content.encode("utf-8") if isinstance(content, str) else None
-        
-        # If transaction API didn't provide content, fall back to history entry
-        if content_bytes is None:
-            logger.debug("Transaction API provided no content, falling back to history")
-            content = entry.get("Content")
-            content_bytes = content.encode("utf-8") if isinstance(content, str) else None
+        update_type = str(transaction_entry.get("Type") or explicit_type).strip()
+        if is_status_transaction(update_type) or update_type.casefold() not in UPDATE_TYPES:
+            continue
 
+        creator = transaction_entry.get(
+            "Creator",
+            transaction_entry.get("creator", entry.get("Creator", entry.get("creator"))),
+        )
+        if not is_user_message_transaction(update_type, creator):
+            client.log_debug(
+                "DATA",
+                f"ticket/{ticket_id}/transaction/{transaction_id}",
+                f"skipped non-user {update_type!r} transaction",
+            )
+            continue
+
+        content_bytes = transaction_message_content(
+            client,
+            transaction_entry,
+            entry,
+            attachment_cache,
+        )
+        created = transaction_entry.get("Created", entry.get("Created"))
         updates.append({
             "id": transaction_id,
             "type": update_type,
-            "created": transaction_entry.get("Created", entry.get("Created")),
+            "created": created,
             "content_md5": md5_hex(content_bytes) if content_bytes is not None else None,
             "content_size_bytes": len(content_bytes) if content_bytes is not None else None,
         })
-        
-        logger.debug(f"Added update {transaction_id} with content size: {len(content_bytes) if content_bytes else 0}")
-        
+        client.log_debug(
+            "DATA",
+            f"ticket/{ticket_id}/transaction/{transaction_id}",
+            f"type={update_type!r}, created={created!r}, content_available={content_bytes is not None}",
+        )
         if content_bytes is None:
             all_content_available = False
         else:
             content_by_id[transaction_id] = content_bytes
 
     updates.sort(key=lambda update: int(update["id"]) if str(update["id"]).isdigit() else -1)
-    
-    logger.debug(f"Total updates collected: {len(updates)}")
-    
+
     try:
         aggregate = hashlib.md5()
         for update in updates:
@@ -416,15 +560,17 @@ def ticket_updates(
         aggregate_md5 = aggregate.hexdigest() if all_content_available else None
     except ValueError:
         aggregate_md5 = None
-        
-    logger.debug(f"=== END ticket_updates for ticket {ticket_id} ===")
+
     return updates, aggregate_md5
+
 
 def ticket_attachments(
     client: RTClient,
     ticket_id: str,
     contents: dict[str, bytes] | None = None,
     history: list[dict[str, Any]] | None = None,
+    transaction_cache: dict[str, dict[str, Any]] | None = None,
+    attachment_cache: dict[str, dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """Collect named eligible file attachments and their metadata/checksums.
 
@@ -433,11 +579,15 @@ def ticket_attachments(
         ticket_id: Ticket ID to audit.
         contents: Optional mutable map populated with retrieved raw bytes by attachment ID.
         history: Optional previously fetched history for transaction classification.
+        transaction_cache: Optional per-ticket transaction cache.
+        attachment_cache: Optional per-ticket attachment detail cache.
 
     Returns:
         Attachment report records retained by the shared filtering rules.
     """
     history = history if history is not None else ticket_history(client, ticket_id)
+    transaction_cache = transaction_cache if transaction_cache is not None else {}
+    attachment_cache = attachment_cache if attachment_cache is not None else {}
     transactions = {
         str(value_id(entry)): entry
         for entry in history
@@ -447,18 +597,33 @@ def ticket_attachments(
     attachments: list[dict[str, Any]] = []
     for entry in entries:
         attachment_id = value_id(entry)
-        detail = (
-            client.get_json("attachment/" + quote(attachment_id, safe=""))
-            if attachment_id is not None
-            else entry
-        )
-        transaction_id = value_id(detail.get("TransactionId")) if isinstance(detail, dict) else None
-        transaction = transactions.get(transaction_id or "")
-        if transaction is not None and not transaction.get("Creator", transaction.get("creator")):
-            transaction_detail = client.get_json("transaction/" + quote(transaction_id or "", safe=""))
-            if isinstance(transaction_detail, dict):
-                transaction = {**transaction, **transaction_detail}
+        if attachment_id is not None:
+            detail = get_attachment(client, attachment_id, attachment_cache)
+            if detail is None:
+                continue
+        else:
+            detail = entry
         filename = detail.get("Filename", detail.get("FileName")) if isinstance(detail, dict) else None
+        transaction_id = value_id(detail.get("TransactionId")) if isinstance(detail, dict) else None
+        if not str(filename or "").strip():
+            client.log_debug(
+                "DATA",
+                f"ticket/{ticket_id}/attachment/{attachment_id}",
+                f"skipped unnamed/message attachment; transaction_id={transaction_id!r}, filename={filename!r}",
+            )
+            continue
+
+        transaction = transactions.get(transaction_id or "")
+        if transaction_id and (
+            transaction is None
+            or not transaction.get("Creator", transaction.get("creator"))
+            or not transaction.get("Type")
+        ):
+            transaction_detail = get_transaction(client, transaction_id, transaction_cache)
+            if isinstance(transaction_detail, dict):
+                transaction = {**(transaction or {}), **transaction_detail}
+                transactions[transaction_id] = transaction
+
         if transaction is None or not is_file_upload_attachment(
             transaction.get("Type", transaction.get("type")),
             transaction.get("Creator", transaction.get("creator")),
@@ -476,8 +641,8 @@ def ticket_attachments(
         error: str | None = None
 
         if isinstance(content, str):
-            try:
-                raw_content = base64.b64decode("".join(content.split()), validate=True)
+            raw_content = decode_attachment_content(content)
+            if raw_content is not None:
                 size_bytes = len(raw_content)
                 checksum = md5_hex(raw_content)
                 if is_ignored_attachment_md5(checksum):
@@ -489,7 +654,7 @@ def ticket_attachments(
                     continue
                 if contents is not None and attachment_id is not None:
                     contents[str(attachment_id)] = raw_content
-            except (ValueError, TypeError):
+            else:
                 error = "Attachment content was not valid base64"
         else:
             reported_size = detail.get("ContentLength") if isinstance(detail, dict) else None
@@ -565,8 +730,22 @@ def build_report(
         print(f"Processing ticket {index} (ID {ticket_id})...", file=sys.stderr)
         details = client.get_json("ticket/" + quote(ticket_id, safe=""))
         history = ticket_history(client, ticket_id)
-        attachments = ticket_attachments(client, ticket_id, history=history)
-        updates, updates_md5 = ticket_updates(client, ticket_id, history)
+        transaction_cache: dict[str, dict[str, Any]] = {}
+        attachment_cache: dict[str, dict[str, Any]] = {}
+        attachments = ticket_attachments(
+            client,
+            ticket_id,
+            history=history,
+            transaction_cache=transaction_cache,
+            attachment_cache=attachment_cache,
+        )
+        updates, updates_md5 = ticket_updates(
+            client,
+            ticket_id,
+            history=history,
+            transaction_cache=transaction_cache,
+            attachment_cache=attachment_cache,
+        )
         client.log_debug(
             "DATA",
             f"ticket/{ticket_id}",
@@ -654,7 +833,7 @@ def main() -> int:
             notes = {
                 "attachment_md5": "MD5 of decoded raw attachment bytes.",
                 "ignored_attachments": "Two standard system-message attachments are omitted by MD5.",
-                "update_md5": "MD5 of UTF-8 transaction Content; aggregate concatenates available contents in transaction ID order with no separators.",
+                "update_md5": "MD5 of decoded transaction message content (from transaction Content or linked body attachment); aggregate concatenates available contents in transaction ID order with no separators.",
                 "unavailable_content": "A null checksum means RT did not return content or MD5 was unavailable.",
             }
             writer = JSONReportWriter(
