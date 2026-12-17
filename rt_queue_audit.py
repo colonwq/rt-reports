@@ -559,8 +559,22 @@ def ticket_updates(
 
     return updates, aggregate_md5
 
-def trim_double_lf(content: bytes) -> bytes:
-    """Remove the last two bytes if both are 0x0a."""
+def trim_double_lf(content: bytes | str) -> bytes:
+    """Remove the last two bytes if both are 0x0c."""
+    """Print the ASCII/byte value (0-255) of the last byte in content."""
+    if isinstance(content, str):
+        data = content.encode("ascii")
+    elif isinstance(content, (bytes, bytearray, memoryview)):
+        data = bytes(content)
+    else:
+        raise TypeError(f"Expected bytes-like or str, got {type(content).__name__}")
+
+    if not data:
+        print("content is empty")
+        return
+
+    print(f"Last byte value: {data[-1]}")
+
     if isinstance(content, str):
         if content.endswith("\n\n"):
             return content[:-2]
