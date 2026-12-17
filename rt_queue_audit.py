@@ -563,10 +563,10 @@ def trim_double_lf(content: bytes) -> bytes:
     """Remove the last two bytes if both are 0x0a."""
     if isinstance(content, str):
         if content.endswith("\n\n"):
-            return content[:-2].encode('utf-8')
+            return content[:-2]
         if content.endswith("\n"):
-            return content[:-1].encode('utf-8')
-        return content.encode('utf-8')
+            return content[:-1]
+        return content
     
     if content.endswith(b"\x0a\x0a"):
         return content[:-3]
