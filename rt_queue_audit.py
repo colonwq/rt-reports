@@ -647,10 +647,8 @@ def ticket_attachments(
             )
             continue
         response_content = detail.get("Content") if isinstance(detail, dict) else None
-        # Handle string content by encoding it to bytes before processing
-        if isinstance(response_content, str):
-            response_content = response_content.encode('utf-8')
-        content = trim_double_lf(response_content)
+        #content = trim_double_lf(response_content)
+        content = response_content
         size_bytes: int | None = None
         checksum: str | None = None
         error: str | None = None
