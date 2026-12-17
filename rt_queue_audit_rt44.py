@@ -403,6 +403,12 @@ def remove_last_attachment_line(content: bytes) -> bytes:
 
     return updated
 
+def trim_double_lf(content: bytes) -> bytes:
+    """Remove the last two bytes if both are 0x0a."""
+    if content.endswith(b"\x0a\x0a"):
+        return content[:-2]
+    return content
+
 def remove_last_attachment_line2(content: bytes) -> bytes:
     """Remove the last line from byte content and return the remaining bytes."""
     if not content:
@@ -560,7 +566,8 @@ def ticket_attachments(
             )
             response_content = extract_attachment_bytes(response)
             response_checksum = md5_hex(response_content)
-            raw_content = remove_last_attachment_line(response_content)
+            #raw_content = remove_last_attachment_line(response_content)
+            raw_content = trim_double_lf(response_content)
             size_bytes = len(raw_content)
             checksum = md5_hex(raw_content)
             if is_ignored_attachment_md5(response_checksum) or is_ignored_attachment_md5(checksum):
