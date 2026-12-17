@@ -578,9 +578,9 @@ def trim_double_lf(content: bytes | str) -> bytes:
 
     if isinstance(content, str):
         if content.endswith("\n\n"):
-            return content[:-2]
+            return content[:-3]
         if content.endswith("\n"):
-            return content[:-1]
+            return content[:-2]
         return content
     
     if content.endswith(b"\x0a\x0a"):
