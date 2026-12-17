@@ -647,8 +647,8 @@ def ticket_attachments(
             )
             continue
         response_content = detail.get("Content") if isinstance(detail, dict) else None
-        #content = trim_double_lf(response_content)
-        content = response_content
+        content = trim_double_lf(response_content)
+        #content = response_content
         size_bytes: int | None = None
         checksum: str | None = None
         error: str | None = None
