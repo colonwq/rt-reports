@@ -390,16 +390,16 @@ def remove_last_attachment_line(content: bytes) -> bytes:
     else:
         updated = b"".join(lines[:-1])
 
-    # Remove trailing 0x0A (\n) byte(s) from the resulting content
-    #while updated.endswith(b"\x0a"):
-    if updated.endswith(b"\x0a"):
-        print(f"Removing trailing LF from content of length {len(updated)}", file=sys.stderr)
-        updated = updated[:-1]
-
-    # Remove one more byte from the end for attachment size matching
-    if updated:
-        print(f"Removing last byte from content of length {len(updated)}", file=sys.stderr)
-        updated = updated[:-1]
+#    # Remove trailing 0x0A (\n) byte(s) from the resulting content
+#    #while updated.endswith(b"\x0a"):
+#    if updated.endswith(b"\x0a"):
+#        print(f"Removing trailing LF from content of length {len(updated)}", file=sys.stderr)
+#        updated = updated[:-1]
+#
+#    # Remove one more byte from the end for attachment size matching
+#    if updated:
+#        print(f"Removing last byte from content of length {len(updated)}", file=sys.stderr)
+#        updated = updated[:-1]
 
     return updated
 
