@@ -559,7 +559,7 @@ def ticket_updates(
 
     return updates, aggregate_md5
 
-def trim_double_lf(content: bytes | str) -> bytes:
+def trim_double_lf(content: str) -> bytes:
     """Remove the last two bytes if both are 0x0c."""
     """Print the ASCII/byte value (0-255) of the last byte in content."""
     print(f"The type of content is: {type(content).__name__}")
@@ -570,10 +570,6 @@ def trim_double_lf(content: bytes | str) -> bytes:
     else:
         raise TypeError(f"Expected bytes-like or str, got {type(content).__name__}")
 
-    if not data:
-        print("content is empty")
-        return
-
     print(f"Last byte value: {data[-1]}")
 
     if isinstance(content, str):
@@ -581,12 +577,9 @@ def trim_double_lf(content: bytes | str) -> bytes:
             return content[:-3]
         if content.endswith("\n"):
             return content[:-2]
+        if content.endswith(10):
+            return content[:-2]
         return content
-    
-    if content.endswith(b"\x0a\x0a"):
-        return content[:-3]
-    if content.endswith(b"\x0a"):
-        return content[:-2]
     
     return content
 
