@@ -406,7 +406,7 @@ def remove_last_attachment_line(content: bytes) -> bytes:
 def trim_double_lf(content: bytes) -> bytes:
     """Remove the last two bytes if both are 0x0a."""
     if content.endswith(b"\x0a\x0a"):
-        return content[:-2]
+        return content[:-3]
     return content
 
 def remove_last_attachment_line2(content: bytes) -> bytes:
