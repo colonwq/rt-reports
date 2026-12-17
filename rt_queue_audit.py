@@ -559,6 +559,14 @@ def ticket_updates(
 
     return updates, aggregate_md5
 
+def trim_double_lf(content: bytes) -> bytes:
+    """Remove the last two bytes if both are 0x0a."""
+    if content.endswith(b"\x0a\x0a"):
+        return content[:-3]
+    if content.endswith(b"\x0a"):
+        return content[:-2]
+    
+    return content
 
 def ticket_attachments(
     client: RTClient,
@@ -631,7 +639,8 @@ def ticket_attachments(
                 f"skipped non-upload/message attachment; transaction_id={transaction_id!r}, transaction_type={transaction.get('Type', transaction.get('type')) if transaction else None!r}, filename={filename!r}",
             )
             continue
-        content = detail.get("Content") if isinstance(detail, dict) else None
+        response_content = detail.get("Content") if isinstance(detail, dict) else None
+        content = trim_double_lf(response_content)
         size_bytes: int | None = None
         checksum: str | None = None
         error: str | None = None
