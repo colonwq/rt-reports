@@ -559,22 +559,6 @@ def ticket_updates(
 
     return updates, aggregate_md5
 
-def trim_double_lf(content: str) -> bytes:
-    """Remove the last two bytes if both are 0x0c."""
-    
-    print(f"Content end: {content[:-1]}")
-
-    if isinstance(content, str):
-        if content.endswith("\n\n"):
-            return content[:-3]
-        if content.endswith("\n"):
-            return content[:-2]
-        if content.endswith(10):
-            return content[:-2]
-        return content
-    
-    return content
-
 def ticket_attachments(
     client: RTClient,
     ticket_id: str,
@@ -647,8 +631,7 @@ def ticket_attachments(
             )
             continue
         response_content = detail.get("Content") if isinstance(detail, dict) else None
-        content = trim_double_lf(response_content)
-        #content = response_content
+        content = response_content
         size_bytes: int | None = None
         checksum: str | None = None
         error: str | None = None
