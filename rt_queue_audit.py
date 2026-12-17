@@ -561,16 +561,8 @@ def ticket_updates(
 
 def trim_double_lf(content: str) -> bytes:
     """Remove the last two bytes if both are 0x0c."""
-    """Print the ASCII/byte value (0-255) of the last byte in content."""
-    print(f"The type of content is: {type(content).__name__}")
-    if isinstance(content, str):
-        data = content.encode("ascii")
-    elif isinstance(content, (bytes, bytearray, memoryview)):
-        data = bytes(content)
-    else:
-        raise TypeError(f"Expected bytes-like or str, got {type(content).__name__}")
-
-    print(f"Last byte value: {data[-1]}")
+    
+    print(f"Content end: {content[:-1]}")
 
     if isinstance(content, str):
         if content.endswith("\n\n"):
