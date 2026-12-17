@@ -561,6 +561,13 @@ def ticket_updates(
 
 def trim_double_lf(content: bytes) -> bytes:
     """Remove the last two bytes if both are 0x0a."""
+    if isinstance(content, str):
+        if content.endswith("\n\n"):
+            return content[:-2].encode('utf-8')
+        if content.endswith("\n"):
+            return content[:-1].encode('utf-8')
+        return content.encode('utf-8')
+    
     if content.endswith(b"\x0a\x0a"):
         return content[:-3]
     if content.endswith(b"\x0a"):
@@ -640,6 +647,9 @@ def ticket_attachments(
             )
             continue
         response_content = detail.get("Content") if isinstance(detail, dict) else None
+        # Handle string content by encoding it to bytes before processing
+        if isinstance(response_content, str):
+            response_content = response_content.encode('utf-8')
         content = trim_double_lf(response_content)
         size_bytes: int | None = None
         checksum: str | None = None
