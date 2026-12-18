@@ -647,6 +647,7 @@ def ticket_attachments(
         if isinstance(content, str):
             raw_content = decode_attachment_content(content)
             if raw_content is not None:
+                raw_content = remove_trailing_newline(raw_content)
                 size_bytes = len(raw_content)
                 checksum = md5_hex(raw_content)
                 if is_ignored_attachment_md5(checksum):
