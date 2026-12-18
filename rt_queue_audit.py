@@ -562,7 +562,7 @@ def ticket_updates(
 def remove_trailing_newline(response_content):
     """Remove the last byte from response_content if it ends with 0x0a."""
     if response_content and response_content[-1] == 0x0a:
-        return response_content[:-1]
+        return response_content[:-2]
     return response_content
 
 def ticket_attachments(
