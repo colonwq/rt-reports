@@ -564,7 +564,7 @@ def remove_trailing_newline(response_content):
     print(f"Content length before removing trailing newline: {len(response_content) if response_content else 0} ")
     if response_content and response_content[-1] == 0x0a:
         print(f"Matched end of line")
-        return response_content[:-2]
+        return response_content[:-1]
     return response_content
 
 def ticket_attachments(
