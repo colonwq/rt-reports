@@ -559,6 +559,12 @@ def ticket_updates(
 
     return updates, aggregate_md5
 
+def remove_trailing_newline(response_content):
+    """Remove the last byte from response_content if it ends with 0x0a."""
+    if response_content and response_content[-1] == 0x0a:
+        return response_content[:-1]
+    return response_content
+
 def ticket_attachments(
     client: RTClient,
     ticket_id: str,
@@ -631,7 +637,7 @@ def ticket_attachments(
             )
             continue
         response_content = detail.get("Content") if isinstance(detail, dict) else None
-        content = response_content
+        content = remove_trailing_newline(response_content)
         size_bytes: int | None = None
         checksum: str | None = None
         error: str | None = None
