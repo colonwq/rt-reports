@@ -561,6 +561,7 @@ def ticket_updates(
 
 def remove_trailing_newline(response_content):
     """Remove the last byte from response_content if it ends with 0x0a."""
+    print(f"Content length before removing trailing newline: {len(response_content) if response_content else 0} ")
     if response_content and response_content[-1] == 0x0a:
         print(f"Matched end of line")
         return response_content[:-2]
